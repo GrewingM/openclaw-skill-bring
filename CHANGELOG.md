@@ -32,7 +32,8 @@ Security: the Bring password no longer goes on the command line or into chat.
 - Error messages are fixed text: they never repeat values, unknown option names, list names,
   search terms or commands that were typed.
 - `configure`: a blank `BRING_EMAIL` counts as unset, and the email must be a valid address before
-  anything is saved.
+  anything is saved. The config is only written after the test login succeeds, so a failed
+  login never replaces working stored credentials.
 - List commands check their values before logging in: list UUIDs must be UUIDs (also a stored
   `defaultListUuid`), locales must look like `de-DE`, and item names and notes must be 1-100
   characters without `&`, `=`, `%` or `+`, because `bring-shopping` sends them unencoded.

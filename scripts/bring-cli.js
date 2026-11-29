@@ -153,7 +153,7 @@ function checkCommandArgs(command, args, config) {
     case 'smartadd':
       if (!uuid(a0)) return UUID_MSG;
       if (!locale(a2)) return LOCALE_MSG;
-      return note(a3) ? null : ITEM_MSG;
+      return item(a1) && note(a3) ? null : ITEM_MSG;
     case 'add':
       if (!uuid(a0)) return UUID_MSG;
       return item(a1) && note(a2) ? null : ITEM_MSG;
@@ -258,6 +258,16 @@ async function main() {
       console.error(`✗ ${e.message}`);
       process.exit(2);
     }
+    // Test the login first; the stored config only changes once it succeeds, so a wrong
+    // BRING_PASSWORD or a temporary outage never replaces working stored credentials.
+    let bring;
+    try {
+      bring = new BringApi({ mail: email, password: secret.value });
+      await bring.login();
+    } catch (e) {
+      console.error(`✗ Login failed: ${e.message}. The stored configuration was not changed.`);
+      process.exit(1);
+    }
     config.email = email;
     // A password that lives in the environment is not copied to disk.
     config.password = secret.source === 'env' ? null : secret.value;
@@ -265,16 +275,7 @@ async function main() {
     if (secret.source === 'env') {
       console.error(`Password taken from ${PASSWORD_ENV} and not stored; keep ${PASSWORD_ENV} set for future logins.`);
     }
-
-    // Test login
-    try {
-      const bring = new BringApi({ mail: config.email, password: secret.value });
-      await bring.login();
-      console.log(`✓ Successfully configured and logged in as ${bring.name}`);
-    } catch (e) {
-      console.error(`✗ Login failed: ${e.message}`);
-      process.exit(1);
-    }
+    console.log(`✓ Successfully configured and logged in as ${bring.name}`);
     return;
   }
 

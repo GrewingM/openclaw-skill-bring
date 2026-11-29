@@ -233,6 +233,8 @@ test('list commands check UUID, locale and item shapes before logging in', async
     [['items', `../${sentinel}`], /<listUuid> must be a list UUID/],
     [['add', `${uuid}/../x`, 'Milk'], /<listUuid> must be a list UUID/],
     [['add', uuid, `Milk&remove=${sentinel}`], /<item> and \[note\] must be/],
+    [['smartadd', uuid, `Milk&remove=${sentinel}`], /<item> and \[note\] must be/],
+    [['smartadd', uuid, 'Milk', 'de-DE', `n=${sentinel}`], /<item> and \[note\] must be/],
     [['add', uuid, 'Milk', `note%26${sentinel}`], /<item> and \[note\] must be/],
     [['remove', uuid, `a\n${sentinel}`], /<item> and \[note\] must be/],
     [['catalog', `de-DE/${sentinel}`], /<locale> must look like/],
@@ -257,4 +259,20 @@ test('list commands check UUID, locale and item shapes before logging in', async
   // valid values pass the check (the stub accepts them)
   const ok = await run(['add', uuid, 'Milk', 'low fat'], { env });
   assert.strictEqual(ok.code, 0, ok.stderr);
+});
+
+test('configure keeps the stored config unchanged when the test login fails', async () => {
+  let r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stderr);
+  const before = fs.readFileSync(configFile(), 'utf8');
+  // a wrong BRING_PASSWORD (the stub rejects 'wrong') must not replace the stored password with null
+  r = await run(['configure', 'other@example.com'], { env: { BRING_PASSWORD: 'wrong' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Login failed.*not changed/);
+  assert.strictEqual(fs.readFileSync(configFile(), 'utf8'), before);
+  // nothing stored at all when the very first configure fails
+  fs.rmSync(configFile());
+  r = await run(['configure', EMAIL, '--password-stdin'], { stdin: 'wrong\n' });
+  assert.strictEqual(r.code, 1);
+  assert.ok(!fs.existsSync(configFile()));
 });
