@@ -15,6 +15,8 @@ const EMAIL = 'user@example.com';
 
 let home;
 test.beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'bring-test-')); });
+// Temp homes hold fake credentials only, but are removed anyway so test runs leave nothing behind.
+test.afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
 const configFile = () => path.join(home, '.openclaw', 'bring', 'config.json');
 const readConfig = () => JSON.parse(fs.readFileSync(configFile(), 'utf8'));
@@ -275,4 +277,34 @@ test('configure keeps the stored config unchanged when the test login fails', as
   r = await run(['configure', EMAIL, '--password-stdin'], { stdin: 'wrong\n' });
   assert.strictEqual(r.code, 1);
   assert.ok(!fs.existsSync(configFile()));
+});
+
+test('lists and findlist print only UUID, name and theme, from the real { lists } shape', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  let r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(JSON.parse(r.stdout), { lists: [
+    { listUuid: 'list-1', name: 'Groceries', theme: 'home' },
+    { listUuid: 'list-2', name: 'Hardware', theme: 'diy' }
+  ] });
+  assert.ok(!r.stdout.includes('member-sentinel'), 'list member data printed');
+
+  // findlist used to call .filter() on the { lists } object and crash on a real account
+  r = await run(['findlist', 'groc'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(JSON.parse(r.stdout), [{ listUuid: 'list-1', name: 'Groceries', theme: 'home' }]);
+  assert.ok(!r.stdout.includes('member-sentinel'));
+
+  r = await run(['findlist', 'nothing-like-this'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /No lists found/);
+});
+
+test('the CLI never calls the list-members or invitations APIs', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  for (const args of [['lists'], ['findlist', 'groc'], ['items', '9b3ba561-02ad-4744-a737-c43e7e5b93ec'], ['details', '9b3ba561-02ad-4744-a737-c43e7e5b93ec']]) {
+    const r = await run(args, { env });
+    assert.strictEqual(r.code, 0, `${args[0]}: ${r.stderr}`);
+  }
+  assert.ok(!fs.existsSync(path.join(home, 'stub.jsonl.forbidden')), 'members/invitations API called');
 });

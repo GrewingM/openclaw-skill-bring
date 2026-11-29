@@ -1,7 +1,8 @@
 ---
 name: "bring"
-description: "Manage Bring! shopping lists - view, add, remove items from shared grocery lists."
+description: "Manage Bring! shopping lists - view your lists and their items, add and remove items. Reads only list names and items; never list members or invitations."
 allowed-tools: ["exec"]
+permissions: ["env", "network", "file_read", "file_write"]
 user-invocable: true
 metadata:
   openclaw:
@@ -25,6 +26,15 @@ metadata:
 - If the password is missing, tell the user to do one of these themselves: set `BRING_PASSWORD` (and `BRING_EMAIL`) in the skill's OpenClaw config, where the password is declared as a secret, or run `configure` in their own terminal, which asks for the password with a hidden prompt.
 - Never print `BRING_PASSWORD`, `~/.openclaw/bring/config.json` or `~/.openclaw/bring/token.json`.
 - If the user pastes the password into chat anyway: don't repeat it, don't use it in a command, and suggest they change their Bring password and set it up again as above.
+
+## What the skill accesses
+
+- **Bring! account:** your lists (UUID, name, theme) and their items. It adds and removes items. It
+  never reads who else is on a list, pending invitations or account settings; the `lists` and
+  `findlist` output carries only UUID, name and theme.
+- **Network:** the Bring! API (through the `bring-shopping` npm package), nothing else.
+- **Environment:** `BRING_EMAIL`, `BRING_PASSWORD`.
+- **Local files:** `~/.openclaw/bring/config.json` and `~/.openclaw/bring/token.json` (see Setup).
 
 ## Invocation
 

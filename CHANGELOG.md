@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.1 (2026-11-29)
+
+In response to the ClawHub security audit of 1.2.0.
+
+- Fix: `findlist` crashed on a real account. bring-shopping 2.x returns `{ lists: [...] }` from
+  `loadLists()` and the CLI called `.filter()` on that object; the test stub had hidden it by
+  returning a bare array (the stub now matches the library).
+- `lists` and `findlist` print only each list's UUID, name and theme, so nothing else the API adds
+  to a list (such as members) reaches the agent. `lists` keeps its `{ "lists": [...] }` shape.
+- The skill never reads list members or pending invitations. `references/api.md` used to document
+  those library methods although the CLI never calls them; it now documents only the calls the
+  CLI makes (with the real `loadLists()` shape), and SKILL.md has a "What the skill accesses"
+  section. The description says the same.
+- SKILL.md declares the capabilities the CLI uses (`permissions: env, network, file_read, file_write`).
+- Tests: list output and the never-called APIs are covered; temporary test homes are removed.
+
 ## 1.2.0 (2026-11-29)
 
 Security: the Bring password no longer goes on the command line or into chat.

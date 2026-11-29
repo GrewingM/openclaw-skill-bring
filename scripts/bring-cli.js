@@ -211,6 +211,16 @@ async function detectListLanguage(bring, listUuid) {
   }
 }
 
+// bring-shopping's loadLists() returns { lists: [{ listUuid, name, theme }] }. Only those three
+// fields are printed, so nothing else the API might add to a list (members, settings) reaches the
+// agent. The CLI reads lists and items only: it never calls the list-members or invitations APIs.
+function listSummaries(resp) {
+  const lists = Array.isArray(resp) ? resp : (resp && Array.isArray(resp.lists) ? resp.lists : []);
+  return lists
+    .filter(l => l && typeof l.listUuid === 'string' && typeof l.name === 'string')
+    .map(l => ({ listUuid: l.listUuid, name: l.name, theme: l.theme }));
+}
+
 async function main() {
   const command = process.argv[2];
   const args = process.argv.slice(3);
@@ -338,8 +348,8 @@ async function main() {
       }
 
       case 'lists': {
-        const lists = await bring.loadLists();
-        console.log(JSON.stringify(lists, null, 2));
+        const lists = listSummaries(await bring.loadLists());
+        console.log(JSON.stringify({ lists }, null, 2));
         break;
       }
 
@@ -349,7 +359,7 @@ async function main() {
           console.error('Usage: findlist <list-name>');
           process.exit(1);
         }
-        const lists = await bring.loadLists();
+        const lists = listSummaries(await bring.loadLists());
         const matches = lists.filter(list => 
           list.name.toLowerCase().includes(searchName.toLowerCase())
         );

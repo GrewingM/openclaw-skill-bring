@@ -21,9 +21,21 @@ class BringApi {
     this.refreshToken = 'refresh';
   }
 
-  async loadLists() { return [{ listUuid: 'list-1', name: 'Groceries' }]; }
+  // Same shape as bring-shopping 2.x ({ lists: [...] }), plus a field the CLI must not print.
+  async loadLists() {
+    return { lists: [
+      { listUuid: 'list-1', name: 'Groceries', theme: 'home', users: [{ name: 'Member', email: 'member-sentinel@example.com' }] },
+      { listUuid: 'list-2', name: 'Hardware', theme: 'diy' }
+    ] };
+  }
+
+  // Calls the CLI must never make: recorded so tests can assert they stay unused.
+  async getAllUsersFromList() { fs.appendFileSync(`${process.env.BRING_STUB_FILE}.forbidden`, 'users\n'); return { users: [] }; }
+  async getPendingInvitations() { fs.appendFileSync(`${process.env.BRING_STUB_FILE}.forbidden`, 'invitations\n'); return {}; }
 
   async saveItem() { return {}; }
+  async getItems() { return { uuid: 'list', status: 'SHARED', purchase: [], recently: [] }; }
+  async getItemsDetails() { return []; }
 }
 
 module.exports = BringApi;
