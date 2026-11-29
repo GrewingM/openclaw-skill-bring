@@ -1,6 +1,6 @@
 ---
 name: "bring"
-description: "Manage Bring! shopping lists - view your lists and their items, add and remove items. Reads only list names and items; never list members or invitations."
+description: "Manage Bring! shopping lists - view your lists and their items, add and remove items, and look up Bring's item catalog and translations. Logs in with your Bring email and password (from the skill config or a local file) and caches the session locally. Never calls the list-member or invitation APIs."
 allowed-tools: ["exec"]
 permissions: ["env", "network", "file_read", "file_write"]
 user-invocable: true
@@ -29,8 +29,9 @@ metadata:
 
 ## What the skill accesses
 
-- **Bring! account:** your lists (UUID, name, theme) and their items. It adds and removes items. It
-  never reads who else is on a list, pending invitations or account settings; the `lists` and
+- **Bring! account:** your lists (UUID, name, theme), their items and item details, and Bring's
+  public item catalog and translations (for `smartadd` and language detection). It adds and removes
+  items. It never calls the list-member, invitation or account-settings APIs, and the `lists` and
   `findlist` output carries only UUID, name and theme.
 - **Network:** the Bring! API (through the `bring-shopping` npm package), nothing else.
 - **Environment:** `BRING_EMAIL`, `BRING_PASSWORD`.

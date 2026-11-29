@@ -44,6 +44,13 @@ function saveConfig(config) {
 
 const cacheEmail = (email) => String(email).trim().toLowerCase();
 
+// Node's file-system errors carry `syscall` and `code` (EACCES, ENOSPC, EISDIR, ...); errors from
+// the Bring library do not. Local failures get their own fixed message, so a permissions or disk
+// problem is never reported as a login or network error (and no path or value is printed).
+const isLocalFsError = (e) => Boolean(e) && typeof e.syscall === 'string' && typeof e.code === 'string';
+const LOCAL_FS_MSG = 'Error: could not read or write the local Bring files in ~/.openclaw/bring '
+  + '(check the folder permissions and free disk space).';
+
 // Token caching to avoid re-login on every command. The cache records which account it belongs
 // to (the email, lowercased; nothing derived from the password), so a cache from another account,
 // for example after BRING_EMAIL changes, or an older cache without an email is not reused.
@@ -332,10 +339,16 @@ async function main() {
   } else {
     try {
       await bring.login();
-      saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
     } catch (e) {
       console.error('Login failed (wrong email or password, or Bring is unreachable). Run configure again if the password changed.');
       process.exit(1);
+    }
+    try {
+      saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
+    } catch (e) {
+      if (!isLocalFsError(e)) throw e;
+      // The command can still run with this session; it just logs in again next time.
+      console.error('Warning: the session could not be cached in ~/.openclaw/bring (permissions or disk space).');
     }
   }
 
@@ -557,13 +570,17 @@ async function main() {
         process.exit(1);
     }
   } catch (e) {
+    if (isLocalFsError(e)) {
+      console.error(LOCAL_FS_MSG);
+      process.exit(1);
+    }
     // Fixed text: the library's message can repeat the item name, note or list UUID.
     console.error(`Error: the Bring request for "${command}" failed (unknown list, network error, or the session expired: try renew).`);
     process.exit(1);
   }
 }
 
-main().catch(() => {
-  console.error('Error: unexpected failure.');
+main().catch((e) => {
+  console.error(isLocalFsError(e) ? LOCAL_FS_MSG : 'Error: unexpected failure.');
   process.exit(1);
 });

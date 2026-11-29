@@ -324,3 +324,24 @@ test('a failed login prints fixed text, not the library message', async () => {
   assert.match(r.stderr, /Login failed \(wrong email or password/);
   assert.ok(!r.stderr.includes('login failed'), 'library message printed');
 });
+
+test('local file errors are reported as such, not as login or network failures', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  const dir = path.join(home, '.openclaw', 'bring');
+  fs.mkdirSync(path.join(dir, 'token.json'), { recursive: true }); // a directory: every write fails
+  // the session cannot be cached, but the command still runs
+  let r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.match(r.stderr, /session could not be cached/);
+  // renew must write the cache: a local error, not "the Bring request failed"
+  r = await run(['renew'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+  assert.ok(!/Bring request|Login failed/.test(r.stderr), r.stderr);
+  // an unreadable config.json
+  fs.rmSync(path.join(dir, 'token.json'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'config.json'));
+  r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+});

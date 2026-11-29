@@ -16,6 +16,11 @@ In response to the ClawHub security audit of 1.2.0.
 - SKILL.md declares the capabilities the CLI uses (`permissions: env, network, file_read, file_write`).
 - Errors from the Bring library (login, failed requests) are printed as fixed text naming only the
   CLI command. The library's own messages can contain the item name, note and list UUID.
+- Local file problems (permissions, disk space) get their own fixed message instead of being
+  reported as login or network failures. If only the session cache cannot be written, the command
+  still runs with a warning.
+- The description now names the catalog and translation lookups and the local credential and
+  session storage, and says the CLI never calls the list-member or invitation APIs.
 - `references/api.md` lists the fields `details` prints (it includes `assignedTo` and `imageUrl`);
   notes come from `items` (`specification`).
 - Tests: list output, the never-called APIs and fixed-text library errors are covered; temporary
