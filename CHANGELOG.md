@@ -17,6 +17,10 @@ Security: the Bring password no longer goes on the command line or into chat.
   (as a secret) are declared in `metadata.openclaw.config`, with `node` and `npm` under
   `requires.bins`. Documents what is stored locally.
 - Offline tests with a stub `bring-shopping` module (`node --test tests/`).
+- A blank or whitespace-only password (environment, stdin or prompt) counts as missing. Leading and
+  trailing spaces in a real password are kept.
+- Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
+  paste keeps the pasted text and drops the markers.
 
 ## 1.1.1
 
