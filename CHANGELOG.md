@@ -20,7 +20,10 @@ Security: the Bring password no longer goes on the command line or into chat.
 - A blank or whitespace-only password (environment, stdin or prompt) counts as missing. Leading and
   trailing spaces in a real password are kept.
 - Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
-  paste keeps the pasted text and drops the markers.
+  paste keeps the pasted text and drops the markers. Backspace removes a whole character, also
+  for characters outside the Basic Multilingual Plane (such as emoji).
+- `--password-stdin` reads only the first line and does not wait for EOF, and it refuses a
+  terminal as stdin (that would echo the password); run without it for the hidden prompt.
 - `token.json` now records the account email (lowercased; nothing derived from the password). A
   cached session is only reused for the same account: if `BRING_EMAIL` or the stored email differs,
   or an older cache has no email, the CLI logs in again and overwrites the cache. After changing the
