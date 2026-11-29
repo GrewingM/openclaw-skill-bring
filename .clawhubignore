@@ -1,0 +1,9 @@
+# Not part of the ClawHub package (ClawHub publishes every skill as MIT-0)
+LICENSE
+# Local install metadata written by the clawhub CLI
+.clawhub/
+# Development only: not needed to run the skill
+tests/
+.ruff_cache/
+__pycache__/
+*.pyc
