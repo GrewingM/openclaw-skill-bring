@@ -25,10 +25,6 @@ const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'bring');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'token.json');
 
-// Ensure config directory exists
-if (!fs.existsSync(CONFIG_DIR)) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-}
 
 // Load or create config
 function loadConfig() {
@@ -231,6 +227,9 @@ function listSummaries(resp) {
 async function main() {
   const command = process.argv[2];
   const args = process.argv.slice(3);
+  // Inside main(), so a failure here (for example ~/.openclaw being a file) reaches the fixed-text
+  // local-file handler instead of printing a raw error with an absolute path.
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
 
   if (!command) {
     console.error('Usage: node bring-cli.js <command> [args]');

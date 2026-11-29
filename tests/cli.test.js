@@ -345,3 +345,11 @@ test('local file errors are reported as such, not as login or network failures',
   assert.strictEqual(r.code, 1);
   assert.match(r.stderr, /could not read or write the local Bring files/);
 });
+
+test('a config folder that cannot be created gets the fixed local-file message', async () => {
+  fs.writeFileSync(path.join(home, '.openclaw'), 'not a directory');
+  const r = await run(['lists'], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+  assert.ok(!r.stderr.includes(home), 'absolute path printed');
+});
