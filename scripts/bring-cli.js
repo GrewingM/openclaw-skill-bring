@@ -27,6 +27,28 @@ const TOKEN_FILE = path.join(CONFIG_DIR, 'token.json');
 
 
 // Load or create config
+// config.json can hold the Bring password and token.json the session tokens, so both are kept
+// readable by the owner only: the folder is 0700, the files 0600. On Linux and macOS a file left
+// with looser permissions by an older version is tightened before it is read or rewritten; a new
+// file is created 0600 from the start. On Windows these modes don't apply (the files get the user
+// profile folder's permissions).
+const PRIVATE_FILE = 0o600;
+const PRIVATE_DIR = 0o700;
+
+function tightenIfPresent(file, mode) {
+  try {
+    if ((fs.statSync(file).mode & 0o777) !== mode) fs.chmodSync(file, mode);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+}
+
+function writePrivate(file, text) {
+  tightenIfPresent(file, PRIVATE_FILE);
+  fs.writeFileSync(file, text, { mode: PRIVATE_FILE });
+  fs.chmodSync(file, PRIVATE_FILE);
+}
+
 function loadConfig() {
   if (fs.existsSync(CONFIG_FILE)) {
     return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
@@ -35,7 +57,7 @@ function loadConfig() {
 }
 
 function saveConfig(config) {
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+  writePrivate(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
 
 const cacheEmail = (email) => String(email).trim().toLowerCase();
@@ -65,7 +87,7 @@ function loadTokenCache(email) {
 }
 
 function saveTokenCache(email, uuid, bearerToken, refreshToken) {
-  fs.writeFileSync(TOKEN_FILE, JSON.stringify({
+  writePrivate(TOKEN_FILE, JSON.stringify({
     email: cacheEmail(email),
     uuid,
     bearerToken,
@@ -229,7 +251,10 @@ async function main() {
   const args = process.argv.slice(3);
   // Inside main(), so a failure here (for example ~/.openclaw being a file) reaches the fixed-text
   // local-file handler instead of printing a raw error with an absolute path.
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: PRIVATE_DIR });
+  tightenIfPresent(CONFIG_DIR, PRIVATE_DIR);
+  tightenIfPresent(CONFIG_FILE, PRIVATE_FILE);
+  tightenIfPresent(TOKEN_FILE, PRIVATE_FILE);
 
   if (!command) {
     console.error('Usage: node bring-cli.js <command> [args]');
