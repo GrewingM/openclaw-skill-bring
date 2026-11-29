@@ -14,7 +14,12 @@ In response to the ClawHub security audit of 1.2.0.
   CLI makes (with the real `loadLists()` shape), and SKILL.md has a "What the skill accesses"
   section. The description says the same.
 - SKILL.md declares the capabilities the CLI uses (`permissions: env, network, file_read, file_write`).
-- Tests: list output and the never-called APIs are covered; temporary test homes are removed.
+- Errors from the Bring library (login, failed requests) are printed as fixed text naming only the
+  CLI command. The library's own messages can contain the item name, note and list UUID.
+- `references/api.md` lists the fields `details` prints (it includes `assignedTo` and `imageUrl`);
+  notes come from `items` (`specification`).
+- Tests: list output, the never-called APIs and fixed-text library errors are covered; temporary
+  test homes are removed.
 
 ## 1.2.0 (2026-11-29)
 

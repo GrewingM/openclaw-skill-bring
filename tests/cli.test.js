@@ -308,3 +308,19 @@ test('the CLI never calls the list-members or invitations APIs', async () => {
   }
   assert.ok(!fs.existsSync(path.join(home, 'stub.jsonl.forbidden')), 'members/invitations API called');
 });
+
+test('library errors are printed as fixed text, without the item, note or list UUID', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  const list = '9b3ba561-02ad-4744-a737-c43e7e5b93ec';
+  const r = await run(['add', list, 'FailItemSentinel', 'NoteSentinel'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /the Bring request for "add" failed/);
+  for (const s of ['FailItemSentinel', 'NoteSentinel', list]) assert.ok(!r.stderr.includes(s), `${s} in stderr`);
+});
+
+test('a failed login prints fixed text, not the library message', async () => {
+  const r = await run(['lists'], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'wrong' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Login failed \(wrong email or password/);
+  assert.ok(!r.stderr.includes('login failed'), 'library message printed');
+});

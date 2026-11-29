@@ -56,7 +56,9 @@ these three fields per list:
 { "uuid": "list-uuid", "status": "SHARED", "purchase": [ { "name": "Milk", "specification": "2 l" } ], "recently": [ { "name": "Eggs" } ] }
 ```
 
-`getItemsDetails(listUuid)` returns per-item details (notes, sections, icons).
+`getItemsDetails(listUuid)` returns one entry per item with `uuid`, `itemId`, `listUuid`,
+`userIconItemId`, `userSectionId`, `assignedTo` and `imageUrl`; `details` prints that response
+unchanged. Notes are not in it: they come from `getItems()`, as each item's `specification`.
 
 `saveItem(listUuid, itemName, specification)` adds an item, with an optional note (empty string
 for none). `moveToRecentList(listUuid, itemName)` moves an item to "recently bought", like ticking
@@ -71,6 +73,8 @@ plain text without `&`, `=`, `%` or `+`.
 
 ## Errors and limits
 
-Library methods throw `Error` objects (wrong credentials, unknown list, network errors). The CLI
-prints a fixed message and never repeats the values it was given. The Bring API rate-limits
+Library methods throw `Error` objects (wrong credentials, unknown list, network errors), and their
+messages can contain the request values (for a failed `saveItem`: item name, note and list UUID).
+The CLI therefore never prints a library message: it prints fixed text naming only the CLI
+command. Argument checks before a request are fixed text too. The Bring API rate-limits
 clients: reuse list UUIDs (or `setdefault`) instead of calling `lists` before every command.

@@ -275,7 +275,9 @@ async function main() {
       bring = new BringApi({ mail: email, password: secret.value });
       await bring.login();
     } catch (e) {
-      console.error(`✗ Login failed: ${e.message}. The stored configuration was not changed.`);
+      // bring-shopping's error messages can carry request values (email, item names, notes), so
+      // only fixed text is printed for library errors.
+      console.error('✗ Login failed (wrong email or password, or Bring is unreachable). The stored configuration was not changed.');
       process.exit(1);
     }
     config.email = email;
@@ -332,7 +334,7 @@ async function main() {
       await bring.login();
       saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
     } catch (e) {
-      console.error(`Login error: ${e.message}`);
+      console.error('Login failed (wrong email or password, or Bring is unreachable). Run configure again if the password changed.');
       process.exit(1);
     }
   }
@@ -555,12 +557,13 @@ async function main() {
         process.exit(1);
     }
   } catch (e) {
-    console.error(`Error: ${e.message}`);
+    // Fixed text: the library's message can repeat the item name, note or list UUID.
+    console.error(`Error: the Bring request for "${command}" failed (unknown list, network error, or the session expired: try renew).`);
     process.exit(1);
   }
 }
 
-main().catch(err => {
-  console.error(err);
+main().catch(() => {
+  console.error('Error: unexpected failure.');
   process.exit(1);
 });
