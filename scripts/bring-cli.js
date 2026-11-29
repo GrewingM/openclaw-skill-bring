@@ -3,12 +3,23 @@
  * Bring Shopping List CLI
  * Requires: bring-shopping npm package
  * Usage: node bring-cli.js <command> [args]
+ *
+ * The password never goes on the command line. It comes from the BRING_PASSWORD environment
+ * variable, a hidden prompt, or stdin (--password-stdin).
  */
 
 const BringApi = require('bring-shopping');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const readline = require('readline');
+const { SecretInputError, resolveSecret } = require('./secret-input');
+
+const EMAIL_ENV = 'BRING_EMAIL';
+const PASSWORD_ENV = 'BRING_PASSWORD';
+const PASSWORD_HELP = `No Bring password available. Set the ${PASSWORD_ENV} environment variable, run `
+  + 'configure yourself in a terminal to get a hidden prompt, or pipe the password in with --password-stdin. '
+  + 'Never put the password on the command line or in chat.';
 
 const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'bring');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
@@ -58,6 +69,49 @@ function clearTokenCache() {
   try { fs.unlinkSync(TOKEN_FILE); } catch (_) { /* ok if missing */ }
 }
 
+/**
+ * Parse `configure [email] [--password-stdin]`. A second positional argument used to be the
+ * password: it is refused, and neither argument is ever echoed.
+ */
+function parseConfigureArgs(args) {
+  const out = { email: null, passwordStdin: false };
+  const positional = [];
+  for (const a of args) {
+    if (!a.startsWith('--')) { positional.push(a); continue; }
+    const name = a.split('=')[0]; // never print what follows "="
+    if (name === '--password-stdin') { out.passwordStdin = true; continue; }
+    if (/pass/i.test(name)) {
+      throw new SecretInputError(`${name} is not supported. The password is never passed as an argument; `
+        + `set ${PASSWORD_ENV} or use --password-stdin.`);
+    }
+    throw new SecretInputError(`Unknown option ${name}.`);
+  }
+  if (positional.length > 1) {
+    throw new SecretInputError('The password is no longer accepted as an argument. Usage: configure [email] '
+      + `[--password-stdin]. Set ${PASSWORD_ENV}, run configure in a terminal for a hidden prompt, or use --password-stdin.`);
+  }
+  out.email = positional[0] || null;
+  return out;
+}
+
+function promptVisible(question) {
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+    rl.question(question, answer => { rl.close(); resolve(answer.trim()); });
+  });
+}
+
+// Email: argument > BRING_EMAIL > prompt (terminal only). The email is not a secret.
+async function resolveEmail(argEmail) {
+  if (argEmail) return argEmail;
+  if (process.env[EMAIL_ENV]) return process.env[EMAIL_ENV];
+  if (process.stdin.isTTY) {
+    const email = await promptVisible('Bring email: ');
+    if (email) return email;
+  }
+  throw new SecretInputError(`No Bring email. Pass it as the argument (configure you@example.com) or set ${EMAIL_ENV}.`);
+}
+
 // Detect list language from existing items
 async function detectListLanguage(bring, listUuid) {
   try {
@@ -101,7 +155,8 @@ async function main() {
   if (!command) {
     console.error('Usage: node bring-cli.js <command> [args]');
     console.error('\nCommands:');
-    console.error('  configure <email> <password>           - Set up Bring credentials');
+    console.error('  configure [email] [--password-stdin]   - Set up Bring credentials (password from');
+    console.error('                                           BRING_PASSWORD, a hidden prompt or stdin)');
     console.error('  renew                                  - Force re-login (refresh token cache)');
     console.error('  lists                                  - Show all shopping lists');
     console.error('  findlist <name>                        - Find list by name (partial match)');
@@ -124,17 +179,33 @@ async function main() {
 
   // Handle configure command without requiring login
   if (command === 'configure') {
-    if (args.length < 2) {
-      console.error('Usage: configure <email> <password>');
-      process.exit(1);
+    let email;
+    let secret;
+    try {
+      const opts = parseConfigureArgs(args);
+      email = await resolveEmail(opts.email);
+      secret = await resolveSecret({
+        envName: PASSWORD_ENV,
+        useStdin: opts.passwordStdin,
+        promptText: 'Bring password (input hidden): ',
+        missingHelp: PASSWORD_HELP
+      });
+    } catch (e) {
+      if (!(e instanceof SecretInputError)) throw e;
+      console.error(`✗ ${e.message}`);
+      process.exit(2);
     }
-    config.email = args[0];
-    config.password = args[1];
+    config.email = email;
+    // A password that lives in the environment is not copied to disk.
+    config.password = secret.source === 'env' ? null : secret.value;
     saveConfig(config);
-    
+    if (secret.source === 'env') {
+      console.error(`Password taken from ${PASSWORD_ENV} and not stored; keep ${PASSWORD_ENV} set for future logins.`);
+    }
+
     // Test login
     try {
-      const bring = new BringApi({ mail: config.email, password: config.password });
+      const bring = new BringApi({ mail: config.email, password: secret.value });
       await bring.login();
       console.log(`✓ Successfully configured and logged in as ${bring.name}`);
     } catch (e) {
@@ -144,13 +215,16 @@ async function main() {
     return;
   }
 
-  // All other commands require credentials
-  if (!config.email || !config.password) {
-    console.error('Error: Not configured. Run: node bring-cli.js configure <email> <password>');
+  // All other commands require credentials: environment first, then the stored config.
+  const email = process.env[EMAIL_ENV] || config.email;
+  const password = process.env[PASSWORD_ENV] || config.password;
+  if (!email || !password) {
+    console.error(`Error: Not configured. Set ${EMAIL_ENV}/${PASSWORD_ENV}, or run configure yourself in a terminal: `
+      + 'node bring-cli.js configure you@example.com');
     process.exit(1);
   }
 
-  const bring = new BringApi({ mail: config.email, password: config.password });
+  const bring = new BringApi({ mail: email, password });
   
   // Try cached token first
   const tokenCache = loadTokenCache();

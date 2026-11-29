@@ -11,7 +11,8 @@ The skill uses the `bring-shopping` npm package (https://github.com/foxriver76/n
 ### Authentication
 
 ```javascript
-const bring = new BringApi({ mail: 'email@example.com', password: 'password' });
+// The CLI passes credentials from BRING_EMAIL / BRING_PASSWORD (or its prompt), never from argv.
+const bring = new BringApi({ mail: process.env.BRING_EMAIL, password: process.env.BRING_PASSWORD });
 await bring.login();  // Returns bearer token and user info
 ```
 
