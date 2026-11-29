@@ -25,10 +25,6 @@ const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'bring');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'token.json');
 
-// Ensure config directory exists
-if (!fs.existsSync(CONFIG_DIR)) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-}
 
 // Load or create config
 function loadConfig() {
@@ -43,6 +39,13 @@ function saveConfig(config) {
 }
 
 const cacheEmail = (email) => String(email).trim().toLowerCase();
+
+// Node's file-system errors carry `syscall` and `code` (EACCES, ENOSPC, EISDIR, ...); errors from
+// the Bring library do not. Local failures get their own fixed message, so a permissions or disk
+// problem is never reported as a login or network error (and no path or value is printed).
+const isLocalFsError = (e) => Boolean(e) && typeof e.syscall === 'string' && typeof e.code === 'string';
+const LOCAL_FS_MSG = 'Error: could not read or write the local Bring files in ~/.openclaw/bring '
+  + '(check the folder permissions and free disk space).';
 
 // Token caching to avoid re-login on every command. The cache records which account it belongs
 // to (the email, lowercased; nothing derived from the password), so a cache from another account,
@@ -211,9 +214,22 @@ async function detectListLanguage(bring, listUuid) {
   }
 }
 
+// bring-shopping's loadLists() returns { lists: [{ listUuid, name, theme }] }. Only those three
+// fields are printed, so nothing else the API might add to a list (members, settings) reaches the
+// agent. The CLI reads lists and items only: it never calls the list-members or invitations APIs.
+function listSummaries(resp) {
+  const lists = Array.isArray(resp) ? resp : (resp && Array.isArray(resp.lists) ? resp.lists : []);
+  return lists
+    .filter(l => l && typeof l.listUuid === 'string' && typeof l.name === 'string')
+    .map(l => ({ listUuid: l.listUuid, name: l.name, theme: l.theme }));
+}
+
 async function main() {
   const command = process.argv[2];
   const args = process.argv.slice(3);
+  // Inside main(), so a failure here (for example ~/.openclaw being a file) reaches the fixed-text
+  // local-file handler instead of printing a raw error with an absolute path.
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
 
   if (!command) {
     console.error('Usage: node bring-cli.js <command> [args]');
@@ -265,7 +281,9 @@ async function main() {
       bring = new BringApi({ mail: email, password: secret.value });
       await bring.login();
     } catch (e) {
-      console.error(`✗ Login failed: ${e.message}. The stored configuration was not changed.`);
+      // bring-shopping's error messages can carry request values (email, item names, notes), so
+      // only fixed text is printed for library errors.
+      console.error('✗ Login failed (wrong email or password, or Bring is unreachable). The stored configuration was not changed.');
       process.exit(1);
     }
     config.email = email;
@@ -320,10 +338,16 @@ async function main() {
   } else {
     try {
       await bring.login();
+    } catch (e) {
+      console.error('Login failed (wrong email or password, or Bring is unreachable). Run configure again if the password changed.');
+      process.exit(1);
+    }
+    try {
       saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
     } catch (e) {
-      console.error(`Login error: ${e.message}`);
-      process.exit(1);
+      if (!isLocalFsError(e)) throw e;
+      // The command can still run with this session; it just logs in again next time.
+      console.error('Warning: the session could not be cached in ~/.openclaw/bring (permissions or disk space).');
     }
   }
 
@@ -338,8 +362,8 @@ async function main() {
       }
 
       case 'lists': {
-        const lists = await bring.loadLists();
-        console.log(JSON.stringify(lists, null, 2));
+        const lists = listSummaries(await bring.loadLists());
+        console.log(JSON.stringify({ lists }, null, 2));
         break;
       }
 
@@ -349,7 +373,7 @@ async function main() {
           console.error('Usage: findlist <list-name>');
           process.exit(1);
         }
-        const lists = await bring.loadLists();
+        const lists = listSummaries(await bring.loadLists());
         const matches = lists.filter(list => 
           list.name.toLowerCase().includes(searchName.toLowerCase())
         );
@@ -545,12 +569,17 @@ async function main() {
         process.exit(1);
     }
   } catch (e) {
-    console.error(`Error: ${e.message}`);
+    if (isLocalFsError(e)) {
+      console.error(LOCAL_FS_MSG);
+      process.exit(1);
+    }
+    // Fixed text: the library's message can repeat the item name, note or list UUID.
+    console.error(`Error: the Bring request for "${command}" failed (unknown list, network error, or the session expired: try renew).`);
     process.exit(1);
   }
 }
 
-main().catch(err => {
-  console.error(err);
+main().catch((e) => {
+  console.error(isLocalFsError(e) ? LOCAL_FS_MSG : 'Error: unexpected failure.');
   process.exit(1);
 });

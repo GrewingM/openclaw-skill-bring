@@ -15,6 +15,8 @@ const EMAIL = 'user@example.com';
 
 let home;
 test.beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'bring-test-')); });
+// Temp homes hold fake credentials only, but are removed anyway so test runs leave nothing behind.
+test.afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
 const configFile = () => path.join(home, '.openclaw', 'bring', 'config.json');
 const readConfig = () => JSON.parse(fs.readFileSync(configFile(), 'utf8'));
@@ -275,4 +277,79 @@ test('configure keeps the stored config unchanged when the test login fails', as
   r = await run(['configure', EMAIL, '--password-stdin'], { stdin: 'wrong\n' });
   assert.strictEqual(r.code, 1);
   assert.ok(!fs.existsSync(configFile()));
+});
+
+test('lists and findlist print only UUID, name and theme, from the real { lists } shape', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  let r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(JSON.parse(r.stdout), { lists: [
+    { listUuid: 'list-1', name: 'Groceries', theme: 'home' },
+    { listUuid: 'list-2', name: 'Hardware', theme: 'diy' }
+  ] });
+  assert.ok(!r.stdout.includes('member-sentinel'), 'list member data printed');
+
+  // findlist used to call .filter() on the { lists } object and crash on a real account
+  r = await run(['findlist', 'groc'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(JSON.parse(r.stdout), [{ listUuid: 'list-1', name: 'Groceries', theme: 'home' }]);
+  assert.ok(!r.stdout.includes('member-sentinel'));
+
+  r = await run(['findlist', 'nothing-like-this'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /No lists found/);
+});
+
+test('the CLI never calls the list-members or invitations APIs', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  for (const args of [['lists'], ['findlist', 'groc'], ['items', '9b3ba561-02ad-4744-a737-c43e7e5b93ec'], ['details', '9b3ba561-02ad-4744-a737-c43e7e5b93ec']]) {
+    const r = await run(args, { env });
+    assert.strictEqual(r.code, 0, `${args[0]}: ${r.stderr}`);
+  }
+  assert.ok(!fs.existsSync(path.join(home, 'stub.jsonl.forbidden')), 'members/invitations API called');
+});
+
+test('library errors are printed as fixed text, without the item, note or list UUID', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  const list = '9b3ba561-02ad-4744-a737-c43e7e5b93ec';
+  const r = await run(['add', list, 'FailItemSentinel', 'NoteSentinel'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /the Bring request for "add" failed/);
+  for (const s of ['FailItemSentinel', 'NoteSentinel', list]) assert.ok(!r.stderr.includes(s), `${s} in stderr`);
+});
+
+test('a failed login prints fixed text, not the library message', async () => {
+  const r = await run(['lists'], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'wrong' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Login failed \(wrong email or password/);
+  assert.ok(!r.stderr.includes('login failed'), 'library message printed');
+});
+
+test('local file errors are reported as such, not as login or network failures', async () => {
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  const dir = path.join(home, '.openclaw', 'bring');
+  fs.mkdirSync(path.join(dir, 'token.json'), { recursive: true }); // a directory: every write fails
+  // the session cannot be cached, but the command still runs
+  let r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.match(r.stderr, /session could not be cached/);
+  // renew must write the cache: a local error, not "the Bring request failed"
+  r = await run(['renew'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+  assert.ok(!/Bring request|Login failed/.test(r.stderr), r.stderr);
+  // an unreadable config.json
+  fs.rmSync(path.join(dir, 'token.json'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'config.json'));
+  r = await run(['lists'], { env });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+});
+
+test('a config folder that cannot be created gets the fixed local-file message', async () => {
+  fs.writeFileSync(path.join(home, '.openclaw'), 'not a directory');
+  const r = await run(['lists'], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /could not read or write the local Bring files/);
+  assert.ok(!r.stderr.includes(home), 'absolute path printed');
 });

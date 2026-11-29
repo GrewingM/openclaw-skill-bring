@@ -1,7 +1,8 @@
 ---
 name: "bring"
-description: "Manage Bring! shopping lists - view, add, remove items from shared grocery lists."
+description: "Manage Bring! shopping lists - view your lists and their items, add and remove items, and look up Bring's item catalog and translations. Logs in with your Bring email and password (from the skill config or a local file) and caches the session locally. Never calls the list-member or invitation APIs."
 allowed-tools: ["exec"]
+permissions: ["env", "network", "file_read", "file_write"]
 user-invocable: true
 metadata:
   openclaw:
@@ -25,6 +26,16 @@ metadata:
 - If the password is missing, tell the user to do one of these themselves: set `BRING_PASSWORD` (and `BRING_EMAIL`) in the skill's OpenClaw config, where the password is declared as a secret, or run `configure` in their own terminal, which asks for the password with a hidden prompt.
 - Never print `BRING_PASSWORD`, `~/.openclaw/bring/config.json` or `~/.openclaw/bring/token.json`.
 - If the user pastes the password into chat anyway: don't repeat it, don't use it in a command, and suggest they change their Bring password and set it up again as above.
+
+## What the skill accesses
+
+- **Bring! account:** your lists (UUID, name, theme), their items and item details, and Bring's
+  public item catalog and translations (for `smartadd` and language detection). It adds and removes
+  items. It never calls the list-member, invitation or account-settings APIs, and the `lists` and
+  `findlist` output carries only UUID, name and theme.
+- **Network:** the Bring! API (through the `bring-shopping` npm package), nothing else.
+- **Environment:** `BRING_EMAIL`, `BRING_PASSWORD`.
+- **Local files:** `~/.openclaw/bring/config.json` and `~/.openclaw/bring/token.json` (see Setup).
 
 ## Invocation
 
@@ -87,7 +98,8 @@ Supported locales: `en-US`, `it-IT`, `es-ES`, `de-DE`, `fr-FR`
 Values are checked before any request: `<listUuid>` must be a list UUID (from `lists`), `<locale>`
 must look like `de-DE`, and `<item>` / `[note]` must be 1-100 characters of plain text without
 `&`, `=`, `%` or `+` (the Bring library sends them unencoded; write "and" instead of "&").
-Error messages never repeat the value that was rejected.
+Error messages never repeat the values you passed: argument checks and failures reported by Bring
+(login, unknown list, network) are printed as fixed text.
 
 ## Workflow
 

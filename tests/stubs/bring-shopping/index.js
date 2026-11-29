@@ -21,9 +21,25 @@ class BringApi {
     this.refreshToken = 'refresh';
   }
 
-  async loadLists() { return [{ listUuid: 'list-1', name: 'Groceries' }]; }
+  // Same shape as bring-shopping 2.x ({ lists: [...] }), plus a field the CLI must not print.
+  async loadLists() {
+    return { lists: [
+      { listUuid: 'list-1', name: 'Groceries', theme: 'home', users: [{ name: 'Member', email: 'member-sentinel@example.com' }] },
+      { listUuid: 'list-2', name: 'Hardware', theme: 'diy' }
+    ] };
+  }
 
-  async saveItem() { return {}; }
+  // Calls the CLI must never make: recorded so tests can assert they stay unused.
+  async getAllUsersFromList() { fs.appendFileSync(`${process.env.BRING_STUB_FILE}.forbidden`, 'users\n'); return { users: [] }; }
+  async getPendingInvitations() { fs.appendFileSync(`${process.env.BRING_STUB_FILE}.forbidden`, 'invitations\n'); return {}; }
+
+  // Like bring-shopping, a failed save puts the request values into the error message.
+  async saveItem(listUuid, item, spec) {
+    if (String(item).startsWith('FailItem')) throw new Error(`Cannot save item ${item} (${spec}) to ${listUuid}: 500`);
+    return {};
+  }
+  async getItems() { return { uuid: 'list', status: 'SHARED', purchase: [], recently: [] }; }
+  async getItemsDetails() { return []; }
 }
 
 module.exports = BringApi;

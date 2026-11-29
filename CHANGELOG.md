@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.2.1 (2026-11-29)
+
+In response to the ClawHub security audit of 1.2.0.
+
+- Fix: `findlist` crashed on a real account. bring-shopping 2.x returns `{ lists: [...] }` from
+  `loadLists()` and the CLI called `.filter()` on that object; the test stub had hidden it by
+  returning a bare array (the stub now matches the library).
+- `lists` and `findlist` print only each list's UUID, name and theme, so nothing else the API adds
+  to a list (such as members) reaches the agent. `lists` keeps its `{ "lists": [...] }` shape.
+- The skill never reads list members or pending invitations. `references/api.md` used to document
+  those library methods although the CLI never calls them; it now documents only the calls the
+  CLI makes (with the real `loadLists()` shape), and SKILL.md has a "What the skill accesses"
+  section. The description says the same.
+- SKILL.md declares the capabilities the CLI uses (`permissions: env, network, file_read, file_write`).
+- Errors from the Bring library (login, failed requests) are printed as fixed text naming only the
+  CLI command. The library's own messages can contain the item name, note and list UUID.
+- Local file problems (permissions, disk space) get their own fixed message instead of being
+  reported as login or network failures. If only the session cache cannot be written, the command
+  still runs with a warning.
+- The description now names the catalog and translation lookups and the local credential and
+  session storage, and says the CLI never calls the list-member or invitation APIs.
+- `references/api.md` lists the fields `details` prints (it includes `assignedTo` and `imageUrl`);
+  notes come from `items` (`specification`).
+- Tests: list output, the never-called APIs and fixed-text library errors are covered; temporary
+  test homes are removed.
+
 ## 1.2.0 (2026-11-29)
 
 Security: the Bring password no longer goes on the command line or into chat.
