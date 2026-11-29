@@ -3,9 +3,27 @@ name: "bring"
 description: "Manage Bring! shopping lists - view, add, remove items from shared grocery lists."
 allowed-tools: ["exec"]
 user-invocable: true
+metadata:
+  openclaw:
+    requires:
+      bins: ["node", "npm"]
+    config:
+      - id: BRING_EMAIL
+        label: Bring account email
+        type: string
+      - id: BRING_PASSWORD
+        label: Bring password
+        type: secret
 ---
 
 # Bring Shopping List Integration
+
+## Secrets: rules for the agent
+
+- **Never ask the user to type, paste or send their Bring password in chat**, and never put it in a command line or a file you write.
+- If the password is missing, tell the user to do one of these themselves: set `BRING_PASSWORD` (and `BRING_EMAIL`) in the skill's OpenClaw config, where the password is declared as a secret, or run `configure` in their own terminal, which asks for the password with a hidden prompt.
+- Never print `BRING_PASSWORD`, `~/.openclaw/bring/config.json` or `~/.openclaw/bring/token.json`.
+- If the user pastes the password into chat anyway: don't repeat it, don't use it in a command, and suggest they change their Bring password and set it up again as above.
 
 ## Invocation
 
@@ -23,17 +41,34 @@ npm install -g bring-shopping
 
 ## Setup
 
+The user does this once; the agent only explains it. The password is never passed as an argument. The CLI takes it from, in this order:
+
+1. the `BRING_PASSWORD` environment variable (recommended in OpenClaw: set it in the skill's config);
+2. stdin, with `--password-stdin` (for automation and password managers);
+3. a hidden prompt, when the user runs `configure` in their own terminal.
+
+Without any of these it stops with exit code 2 instead of waiting. The email comes from the argument, `BRING_EMAIL`, or a prompt.
+
 ```bash
-NODE_PATH=$(npm root -g) node ~/.openclaw/workspace/skills/bring/scripts/bring-cli.js configure <email> <password>
+# Linux / macOS: in a terminal, prompts for the password without echoing it
+NODE_PATH=$(npm root -g) node ~/.openclaw/workspace/skills/bring/scripts/bring-cli.js configure you@example.com
 ```
 
-Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/bring/token.json` (7-day expiry).
+```powershell
+# Windows (PowerShell 7)
+$env:NODE_PATH = npm root -g
+node $env:USERPROFILE\.openclaw\workspace\skills\bring\scripts\bring-cli.js configure you@example.com
+```
+
+Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/bring/token.json` (7-day expiry). The token cache records the account email (lowercased, nothing derived from the password) and is only reused for that account; when `BRING_EMAIL` or the stored email points to another account, the CLI logs in again and replaces the cache. **After changing the Bring password, run `renew`** so the cached session is replaced.
+
+**What is stored locally:** the email, and the password when it came from the prompt or stdin (in plain text in `config.json`), plus the Bring session tokens in `token.json`. A password supplied through `BRING_PASSWORD` is not written to disk; keep the variable set so the CLI can log in again when the token expires. When `BRING_PASSWORD` or `BRING_EMAIL` is set, it takes precedence over the stored value.
 
 ## Commands
 
 | Command | Args | Notes |
 |---------|------|-------|
-| `configure` | `<email> <password>` | One-time setup |
+| `configure` | `[email] [--password-stdin]` | One-time setup; password from `BRING_PASSWORD`, stdin or a hidden prompt |
 | `renew` | — | Force re-login if token expired |
 | `lists` | — | All lists with UUIDs |
 | `findlist` | `<name>` | Partial name match |
@@ -47,6 +82,11 @@ Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/
 | `getlang` | `<listUuid>` | Cached or auto-detected |
 
 Supported locales: `en-US`, `it-IT`, `es-ES`, `de-DE`, `fr-FR`
+
+Values are checked before any request: `<listUuid>` must be a list UUID (from `lists`), `<locale>`
+must look like `de-DE`, and `<item>` / `[note]` must be 1-100 characters of plain text without
+`&`, `=`, `%` or `+` (the Bring library sends them unencoded; write "and" instead of "&").
+Error messages never repeat the value that was rejected.
 
 ## Workflow
 
@@ -68,6 +108,6 @@ Run `remove <listUuid> "<exact-item-name>"`. Item names are case-sensitive — m
 
 - Item names are **case-sensitive** — copy exact names from `items` output.
 - `remove` moves to recent, doesn't delete.
-- Token cache expires after 7 days; run `renew` if commands start failing with auth errors.
+- Token cache expires after 7 days; run `renew` if commands start failing with auth errors, and after every password change.
 - `smartadd` needs the right locale to find catalog matches.
 - Lists use mixed languages (e.g. "Home in Florence" has Italian, German, English items). Detect per-list.

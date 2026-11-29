@@ -1,0 +1,278 @@
+'use strict';
+// Checks that the Bring password never comes from argv, is never echoed, and is not written to
+// config.json when it comes from BRING_PASSWORD. Uses a stub bring-shopping module: no network.
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const CLI = path.join(__dirname, '..', 'scripts', 'bring-cli.js');
+const STUBS = path.join(__dirname, 'stubs');
+const SENTINEL = ' SENTINEL pa$$ word ';  // leading/trailing spaces must survive
+const EMAIL = 'user@example.com';
+
+let home;
+test.beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'bring-test-')); });
+
+const configFile = () => path.join(home, '.openclaw', 'bring', 'config.json');
+const readConfig = () => JSON.parse(fs.readFileSync(configFile(), 'utf8'));
+
+function run(args, { env = {}, stdin = null } = {}) {
+  const stubFile = path.join(home, 'stub.jsonl');
+  const childEnv = { ...process.env, HOME: home, USERPROFILE: home, NODE_PATH: STUBS, BRING_STUB_FILE: stubFile };
+  delete childEnv.BRING_EMAIL;
+  delete childEnv.BRING_PASSWORD;
+  Object.assign(childEnv, env);
+  fs.rmSync(`${stubFile}.login`, { force: true }); // loginCalls covers this run only
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, [CLI, ...args], { env: childEnv });
+    let stdout = '';
+    let stderr = '';
+    p.stdout.on('data', d => { stdout += d; });
+    p.stderr.on('data', d => { stderr += d; });
+    p.stdin.end(stdin === null ? undefined : stdin);
+    p.on('close', (code) => {
+      const readLines = (f) => (fs.existsSync(f)
+        ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
+      resolve({ code, stdout, stderr, logins: readLines(stubFile), loginCalls: readLines(`${stubFile}.login`) });
+    });
+  });
+}
+
+function assertNotEchoed(r, secret = SENTINEL) {
+  assert.ok(!r.stdout.includes(secret.trim()), 'password in stdout');
+  assert.ok(!r.stderr.includes(secret.trim()), 'password in stderr');
+}
+
+test('legacy `configure <email> <password>` is refused, not echoed, nothing stored', async () => {
+  const r = await run(['configure', EMAIL, SENTINEL]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /no longer accepted as an argument/);
+  assertNotEchoed(r);
+  assert.ok(!r.stderr.includes(EMAIL), 'email echoed');
+  assert.ok(!fs.existsSync(configFile()));
+  assert.strictEqual(r.logins.length, 0);
+});
+
+test('password-like flags are refused without echoing the value', async () => {
+  const r = await run(['configure', EMAIL, `--password=${SENTINEL}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /Password options are not supported/);
+  assert.ok(!r.stderr.includes('--password='), 'the typed flag is not repeated');
+  assertNotEchoed(r);
+});
+
+test('no env, no --password-stdin, no terminal: fails fast with guidance', async () => {
+  const r = await run(['configure', EMAIL]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /BRING_PASSWORD/);
+  assert.ok(!fs.existsSync(configFile()));
+});
+
+test('BRING_PASSWORD is used for login but not written to config.json', async () => {
+  const r = await run(['configure', EMAIL], { env: { BRING_PASSWORD: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.logins, [{ mail: EMAIL, password: SENTINEL }]);
+  const cfg = readConfig();
+  assert.strictEqual(cfg.email, EMAIL);
+  assert.strictEqual(cfg.password, null);
+  assert.ok(!fs.readFileSync(configFile(), 'utf8').includes(SENTINEL.trim()));
+  assert.match(r.stderr, /not stored/);
+  assertNotEchoed(r);
+});
+
+test('BRING_EMAIL works when no email argument is given', async () => {
+  const r = await run(['configure'], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: SENTINEL } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(readConfig().email, EMAIL);
+});
+
+test('--password-stdin keeps spaces, strips CRLF, and stores the password as before', async () => {
+  const r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\r\n` });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.logins, [{ mail: EMAIL, password: SENTINEL }]);
+  assert.strictEqual(readConfig().password, SENTINEL);
+  assertNotEchoed(r);
+});
+
+test('runtime: stored password is used; BRING_PASSWORD overrides it', async () => {
+  await run(['configure', EMAIL, '--password-stdin'], { stdin: SENTINEL });
+
+  let r = await run(['lists']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(r.logins.at(-1).password, SENTINEL);
+  assertNotEchoed(r);
+
+  fs.rmSync(path.join(home, '.openclaw', 'bring', 'token.json'), { force: true });
+  const other = 'OTHER-env-password';
+  r = await run(['lists'], { env: { BRING_PASSWORD: other } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.strictEqual(r.logins.at(-1).password, other);
+  assertNotEchoed(r, other);
+});
+
+test('runtime without any password explains what to set', async () => {
+  const r = await run(['lists']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /BRING_PASSWORD/);
+});
+
+const tokenFile = () => path.join(home, '.openclaw', 'bring', 'token.json');
+function writeTokenCache(extra) {
+  fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
+  fs.writeFileSync(tokenFile(), JSON.stringify({
+    uuid: 'cached-uuid', bearerToken: 'cached-bearer', refreshToken: 'cached-refresh', savedAt: Date.now(), ...extra
+  }));
+}
+const readTokenCache = () => JSON.parse(fs.readFileSync(tokenFile(), 'utf8'));
+
+test('token cache is bound to the effective account email', async () => {
+  const env = { BRING_PASSWORD: 'pw-SENTINEL' };
+  // cache for another account: log in again and overwrite the cache
+  writeTokenCache({ email: 'a@example.com' });
+  let r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'b@example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, [{ mail: 'b@example.com' }]);
+  assert.strictEqual(readTokenCache().email, 'b@example.com');
+  assert.strictEqual(readTokenCache().bearerToken, 'bearer');
+  assert.ok(!fs.readFileSync(tokenFile(), 'utf8').includes('SENTINEL'), 'nothing password-derived in the cache');
+
+  // same account (email compared case-insensitively): the cache is reused
+  writeTokenCache({ email: 'b@example.com' });
+  r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'B@Example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, []);
+
+  // old cache without an email: log in again
+  writeTokenCache({});
+  r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'b@example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, [{ mail: 'b@example.com' }]);
+  assert.strictEqual(readTokenCache().email, 'b@example.com');
+});
+
+test('token cache email falls back to the stored config when BRING_EMAIL is unset', async () => {
+  let r = await run(['configure', 'Stored@example.com', '--password-stdin'], { stdin: 'pw\n' });
+  assert.strictEqual(r.code, 0, r.stderr);
+  writeTokenCache({ email: 'stored@example.com' });
+  r = await run(['lists']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, []);
+});
+
+test('--password-stdin=VALUE is refused (exact flag only) and the value is not echoed', async () => {
+  const r = await run(['configure', EMAIL, `--password-stdin=${SENTINEL}`], { stdin: 'pw\n' });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /--password-stdin takes no value/);
+  assertNotEchoed(r);
+  assert.ok(!fs.existsSync(configFile()));
+  assert.strictEqual(r.logins.length, 0);
+});
+
+test('blank BRING_EMAIL / BRING_PASSWORD at runtime count as unset', async () => {
+  // nothing stored: the usual not-configured error
+  let r = await run(['lists'], { env: { BRING_EMAIL: '  ', BRING_PASSWORD: ' \t ' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Not configured/);
+  assert.strictEqual(r.logins.length, 0);
+  // stored credentials: blank variables fall back to them
+  r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stderr);
+  r = await run(['lists'], { env: { BRING_EMAIL: '  ', BRING_PASSWORD: '   ' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.logins.at(-1), { mail: EMAIL, password: SENTINEL });
+});
+
+test('configure: a blank BRING_EMAIL counts as unset (no terminal: missing-email error)', async () => {
+  const r = await run(['configure', '--password-stdin'], { env: { BRING_EMAIL: '   ' }, stdin: 'pw\n' });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /No Bring email/);
+  assert.ok(!fs.existsSync(configFile()), 'nothing stored');
+  assert.strictEqual(r.logins.length, 0);
+});
+
+test('configure: the email shape is checked before saving, with a fixed message', async () => {
+  const sentinel = 'SENTINELmailQ3';
+  for (const [args, env] of [
+    [['configure', `${sentinel}`, '--password-stdin'], {}],
+    [['configure', `a@b/${sentinel}`, '--password-stdin'], {}],
+    [['configure', '--password-stdin'], { BRING_EMAIL: `x ${sentinel}@example.com` }]
+  ]) {
+    const r = await run(args, { env, stdin: 'pw\n' });
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stderr, /That is not a valid email address\./);
+    assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+    assert.ok(!fs.existsSync(configFile()), 'nothing stored');
+    assert.strictEqual(r.logins.length, 0);
+  }
+});
+
+test('option and command errors never repeat what was typed', async () => {
+  const sentinel = 'SENTINELoptQ2';
+  let r = await run(['configure', EMAIL, `--bogus${sentinel}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /Unknown option\. Usage: configure/);
+  assert.ok(!r.stderr.includes(sentinel) && !r.stderr.includes('--bogus'));
+  r = await run(['configure', EMAIL, `--passw${sentinel}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /Password options are not supported/);
+  assert.ok(!r.stderr.includes(sentinel));
+  r = await run([`cmd-${sentinel}`], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Unknown command\. Run without arguments for usage\./);
+  assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+});
+
+test('list commands check UUID, locale and item shapes before logging in', async () => {
+  const sentinel = 'SENTINELlistQ1';
+  const uuid = '9b3ba561-02ad-4744-a737-c43a8f20ba5e';
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  for (const [args, msg] of [
+    [['items', `../${sentinel}`], /<listUuid> must be a list UUID/],
+    [['add', `${uuid}/../x`, 'Milk'], /<listUuid> must be a list UUID/],
+    [['add', uuid, `Milk&remove=${sentinel}`], /<item> and \[note\] must be/],
+    [['smartadd', uuid, `Milk&remove=${sentinel}`], /<item> and \[note\] must be/],
+    [['smartadd', uuid, 'Milk', 'de-DE', `n=${sentinel}`], /<item> and \[note\] must be/],
+    [['add', uuid, 'Milk', `note%26${sentinel}`], /<item> and \[note\] must be/],
+    [['remove', uuid, `a\n${sentinel}`], /<item> and \[note\] must be/],
+    [['catalog', `de-DE/${sentinel}`], /<locale> must look like/],
+    [['setlang', uuid, `xx${sentinel}`], /<locale> must look like/],
+    [['setdefault', sentinel], /<listUuid> must be a list UUID/],
+    [['findlist-nope-' + sentinel], /Unknown command/]
+  ]) {
+    const r = await run(args, { env });
+    assert.strictEqual(r.code, 1, args.join(' '));
+    assert.match(r.stderr, msg, args.join(' '));
+    assert.ok(!(r.stdout + r.stderr).includes(sentinel), args.join(' '));
+    if (!/Unknown command/.test(String(msg))) assert.strictEqual(r.loginCalls.length, 0, 'no login before the check');
+  }
+  assert.ok(!fs.existsSync(configFile()), 'setdefault/setlang stored nothing');
+  // a stored defaultListUuid with the wrong shape is refused too
+  fs.mkdirSync(path.dirname(configFile()), { recursive: true });
+  fs.writeFileSync(configFile(), JSON.stringify({ email: EMAIL, password: 'pw', defaultListUuid: `x/${sentinel}` }));
+  const r = await run(['items']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /defaultListUuid in config\.json is not a list UUID/);
+  assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+  // valid values pass the check (the stub accepts them)
+  const ok = await run(['add', uuid, 'Milk', 'low fat'], { env });
+  assert.strictEqual(ok.code, 0, ok.stderr);
+});
+
+test('configure keeps the stored config unchanged when the test login fails', async () => {
+  let r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stderr);
+  const before = fs.readFileSync(configFile(), 'utf8');
+  // a wrong BRING_PASSWORD (the stub rejects 'wrong') must not replace the stored password with null
+  r = await run(['configure', 'other@example.com'], { env: { BRING_PASSWORD: 'wrong' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Login failed.*not changed/);
+  assert.strictEqual(fs.readFileSync(configFile(), 'utf8'), before);
+  // nothing stored at all when the very first configure fails
+  fs.rmSync(configFile());
+  r = await run(['configure', EMAIL, '--password-stdin'], { stdin: 'wrong\n' });
+  assert.strictEqual(r.code, 1);
+  assert.ok(!fs.existsSync(configFile()));
+});

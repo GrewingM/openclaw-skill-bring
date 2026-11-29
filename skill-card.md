@@ -17,7 +17,7 @@ Global <br>
 
 ## Known Risks and Mitigations: <br>
 Risk: The skill stores Bring login credentials in a local configuration file. <br>
-Mitigation: Use only on trusted machines, protect or remove ~/.openclaw/bring/config.json when no longer needed, and change the Bring password if the file or shell history may have been exposed. <br>
+Mitigation: Use only on trusted machines. Supply the password through the BRING_PASSWORD secret (not written to disk), a hidden prompt or stdin; it is never accepted on the command line or requested in chat. Protect or remove ~/.openclaw/bring/config.json when no longer needed, and change the Bring password if the file may have been exposed. <br>
 Risk: The skill can access and change shared Bring! shopping lists. <br>
 Mitigation: Install only when the user is comfortable granting access to the Bring account and shared lists, and review list-changing actions before execution. <br>
 Risk: The skill depends on the globally installed bring-shopping npm package. <br>

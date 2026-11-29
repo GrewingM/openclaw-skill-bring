@@ -3,12 +3,23 @@
  * Bring Shopping List CLI
  * Requires: bring-shopping npm package
  * Usage: node bring-cli.js <command> [args]
+ *
+ * The password never goes on the command line. It comes from the BRING_PASSWORD environment
+ * variable, a hidden prompt, or stdin (--password-stdin).
  */
 
 const BringApi = require('bring-shopping');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const readline = require('readline');
+const { SecretInputError, resolveSecret } = require('./secret-input');
+
+const EMAIL_ENV = 'BRING_EMAIL';
+const PASSWORD_ENV = 'BRING_PASSWORD';
+const PASSWORD_HELP = `No Bring password available. Set the ${PASSWORD_ENV} environment variable, run `
+  + 'configure yourself in a terminal to get a hidden prompt, or pipe the password in with --password-stdin. '
+  + 'Never put the password on the command line or in chat.';
 
 const CONFIG_DIR = path.join(os.homedir(), '.openclaw', 'bring');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
@@ -31,11 +42,16 @@ function saveConfig(config) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
 
-// Token caching to avoid re-login on every command
-function loadTokenCache() {
+const cacheEmail = (email) => String(email).trim().toLowerCase();
+
+// Token caching to avoid re-login on every command. The cache records which account it belongs
+// to (the email, lowercased; nothing derived from the password), so a cache from another account,
+// for example after BRING_EMAIL changes, or an older cache without an email is not reused.
+function loadTokenCache(email) {
   if (fs.existsSync(TOKEN_FILE)) {
     try {
       const cache = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'));
+      if (!cache.email || cache.email !== cacheEmail(email)) return null;
       // Tokens valid for ~30 days; treat as expired after 7 days for safety
       if (cache.savedAt && (Date.now() - cache.savedAt) < 7 * 24 * 60 * 60 * 1000) {
         return cache;
@@ -45,8 +61,9 @@ function loadTokenCache() {
   return null;
 }
 
-function saveTokenCache(uuid, bearerToken, refreshToken) {
+function saveTokenCache(email, uuid, bearerToken, refreshToken) {
   fs.writeFileSync(TOKEN_FILE, JSON.stringify({
+    email: cacheEmail(email),
     uuid,
     bearerToken,
     refreshToken,
@@ -56,6 +73,106 @@ function saveTokenCache(uuid, bearerToken, refreshToken) {
 
 function clearTokenCache() {
   try { fs.unlinkSync(TOKEN_FILE); } catch (_) { /* ok if missing */ }
+}
+
+/**
+ * Parse `configure [email] [--password-stdin]`. A second positional argument used to be the
+ * password: it is refused, and neither argument is ever echoed.
+ */
+function parseConfigureArgs(args) {
+  const out = { email: null, passwordStdin: false };
+  const positional = [];
+  for (const a of args) {
+    if (!a.startsWith('--')) { positional.push(a); continue; }
+    if (a === '--password-stdin') { out.passwordStdin = true; continue; } // exact match only
+    // Messages are fixed text and name only options this CLI defines, never what was typed.
+    const name = a.split('=')[0];
+    if (/pass/i.test(name)) {
+      const what = name === '--password-stdin' ? '--password-stdin takes no value.' : 'Password options are not supported.';
+      throw new SecretInputError(`${what} The password is never passed as an argument; `
+        + `set ${PASSWORD_ENV} or use --password-stdin.`);
+    }
+    throw new SecretInputError('Unknown option. Usage: configure [email] [--password-stdin]');
+  }
+  if (positional.length > 1) {
+    throw new SecretInputError('The password is no longer accepted as an argument. Usage: configure [email] '
+      + `[--password-stdin]. Set ${PASSWORD_ENV}, run configure in a terminal for a hidden prompt, or use --password-stdin.`);
+  }
+  out.email = positional[0] || null;
+  return out;
+}
+
+function promptVisible(question) {
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+    rl.question(question, answer => { rl.close(); resolve(answer.trim()); });
+  });
+}
+
+// Strict shapes for values that are stored or used to build a request. bring-shopping 2.0.1 puts
+// list UUIDs and locales into URLs and item names into a form body without encoding them.
+const EMAIL_SHAPE = /^(?=.{3,254}$)[A-Za-z0-9.!#$'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LOCALE_SHAPE = /^[a-z]{2}-[A-Z]{2}$/;
+// Item names and notes: plain text, no control characters, and none of & = % + (they would change
+// the unencoded form body that bring-shopping sends).
+const ITEM_SHAPE = /^[^\u0000-\u001f\u007f&=%+]{1,100}$/;
+
+const isEmail = (v) => typeof v === 'string' && EMAIL_SHAPE.test(v);
+
+// Email: argument > BRING_EMAIL > prompt (terminal only). The email is not a secret. A blank
+// BRING_EMAIL counts as unset, as it does at runtime.
+async function resolveEmail(argEmail) {
+  let email = null;
+  if (argEmail) email = argEmail;
+  else if (process.env[EMAIL_ENV] && process.env[EMAIL_ENV].trim() !== '') email = process.env[EMAIL_ENV];
+  else if (process.stdin.isTTY) email = (await promptVisible('Bring email: ')) || null;
+  if (!email) {
+    throw new SecretInputError(`No Bring email. Pass it as the argument (configure you@example.com) or set ${EMAIL_ENV}.`);
+  }
+  if (!isEmail(email)) throw new SecretInputError('That is not a valid email address.');
+  return email;
+}
+
+/**
+ * Check the positional values of a list command before any login or request. Only values that are
+ * present are checked; missing ones get the usage text later. Returns a fixed message or null.
+ */
+function checkCommandArgs(command, args, config) {
+  const uuid = (v) => v === undefined || UUID_SHAPE.test(v);
+  const locale = (v) => v === undefined || LOCALE_SHAPE.test(v);
+  const item = (v) => v === undefined || ITEM_SHAPE.test(v);
+  const note = (v) => v === undefined || v === '' || ITEM_SHAPE.test(v);
+  const UUID_MSG = 'Error: <listUuid> must be a list UUID (see: lists).';
+  const LOCALE_MSG = 'Error: <locale> must look like de-DE or en-US.';
+  const ITEM_MSG = 'Error: <item> and [note] must be 1-100 characters of plain text without & = % +.';
+  const [a0, a1, a2, a3] = args;
+  switch (command) {
+    case 'catalog': case 'translations':
+      return locale(a0) ? null : LOCALE_MSG;
+    case 'smartadd':
+      if (!uuid(a0)) return UUID_MSG;
+      if (!locale(a2)) return LOCALE_MSG;
+      return item(a1) && note(a3) ? null : ITEM_MSG;
+    case 'add':
+      if (!uuid(a0)) return UUID_MSG;
+      return item(a1) && note(a2) ? null : ITEM_MSG;
+    case 'remove':
+      if (!uuid(a0)) return UUID_MSG;
+      return item(a1) ? null : ITEM_MSG;
+    case 'items': case 'details':
+      if (!uuid(a0 ?? config.defaultListUuid ?? undefined)) {
+        return a0 === undefined ? 'Error: defaultListUuid in config.json is not a list UUID. Run setdefault again.' : UUID_MSG;
+      }
+      return null;
+    case 'setdefault': case 'detectlang': case 'getlang':
+      return uuid(a0) ? null : UUID_MSG;
+    case 'setlang':
+      if (!uuid(a0)) return UUID_MSG;
+      return locale(a1) ? null : LOCALE_MSG;
+    default:
+      return null;
+  }
 }
 
 // Detect list language from existing items
@@ -101,7 +218,8 @@ async function main() {
   if (!command) {
     console.error('Usage: node bring-cli.js <command> [args]');
     console.error('\nCommands:');
-    console.error('  configure <email> <password>           - Set up Bring credentials');
+    console.error('  configure [email] [--password-stdin]   - Set up Bring credentials (password from');
+    console.error('                                           BRING_PASSWORD, a hidden prompt or stdin)');
     console.error('  renew                                  - Force re-login (refresh token cache)');
     console.error('  lists                                  - Show all shopping lists');
     console.error('  findlist <name>                        - Find list by name (partial match)');
@@ -124,36 +242,71 @@ async function main() {
 
   // Handle configure command without requiring login
   if (command === 'configure') {
-    if (args.length < 2) {
-      console.error('Usage: configure <email> <password>');
-      process.exit(1);
-    }
-    config.email = args[0];
-    config.password = args[1];
-    saveConfig(config);
-    
-    // Test login
+    let email;
+    let secret;
     try {
-      const bring = new BringApi({ mail: config.email, password: config.password });
-      await bring.login();
-      console.log(`✓ Successfully configured and logged in as ${bring.name}`);
+      const opts = parseConfigureArgs(args);
+      email = await resolveEmail(opts.email);
+      secret = await resolveSecret({
+        envName: PASSWORD_ENV,
+        useStdin: opts.passwordStdin,
+        promptText: 'Bring password (input hidden): ',
+        missingHelp: PASSWORD_HELP
+      });
     } catch (e) {
-      console.error(`✗ Login failed: ${e.message}`);
+      if (!(e instanceof SecretInputError)) throw e;
+      console.error(`✗ ${e.message}`);
+      process.exit(2);
+    }
+    // Test the login first; the stored config only changes once it succeeds, so a wrong
+    // BRING_PASSWORD or a temporary outage never replaces working stored credentials.
+    let bring;
+    try {
+      bring = new BringApi({ mail: email, password: secret.value });
+      await bring.login();
+    } catch (e) {
+      console.error(`✗ Login failed: ${e.message}. The stored configuration was not changed.`);
       process.exit(1);
     }
+    config.email = email;
+    // A password that lives in the environment is not copied to disk.
+    config.password = secret.source === 'env' ? null : secret.value;
+    saveConfig(config);
+    if (secret.source === 'env') {
+      console.error(`Password taken from ${PASSWORD_ENV} and not stored; keep ${PASSWORD_ENV} set for future logins.`);
+    }
+    console.log(`✓ Successfully configured and logged in as ${bring.name}`);
     return;
   }
 
-  // All other commands require credentials
-  if (!config.email || !config.password) {
-    console.error('Error: Not configured. Run: node bring-cli.js configure <email> <password>');
+  // All other commands require credentials: environment first, then the stored config. A blank
+  // or whitespace-only variable counts as unset, as it does during configure.
+  const fromEnv = (name) => {
+    const v = process.env[name];
+    return v !== undefined && v.trim() !== '' ? v : null;
+  };
+  const email = fromEnv(EMAIL_ENV) || config.email;
+  const password = fromEnv(PASSWORD_ENV) || config.password;
+  if (!email || !password) {
+    console.error(`Error: Not configured. Set ${EMAIL_ENV}/${PASSWORD_ENV}, or run configure yourself in a terminal: `
+      + 'node bring-cli.js configure you@example.com');
+    process.exit(1);
+  }
+  if (!isEmail(email)) {
+    console.error(`Error: the Bring email (${EMAIL_ENV} or config.json) is not a valid email address.`);
+    process.exit(1);
+  }
+  // Values for list commands are checked before any login or request.
+  const argError = checkCommandArgs(command, args, config);
+  if (argError) {
+    console.error(argError);
     process.exit(1);
   }
 
-  const bring = new BringApi({ mail: config.email, password: config.password });
+  const bring = new BringApi({ mail: email, password });
   
   // Try cached token first
-  const tokenCache = loadTokenCache();
+  const tokenCache = loadTokenCache(email);
   if (tokenCache) {
     bring.uuid = tokenCache.uuid;
     bring.bearerToken = tokenCache.bearerToken;
@@ -167,7 +320,7 @@ async function main() {
   } else {
     try {
       await bring.login();
-      saveTokenCache(bring.uuid, bring.bearerToken, bring.refreshToken);
+      saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
     } catch (e) {
       console.error(`Login error: ${e.message}`);
       process.exit(1);
@@ -179,7 +332,7 @@ async function main() {
       case 'renew': {
         clearTokenCache();
         await bring.login();
-        saveTokenCache(bring.uuid, bring.bearerToken, bring.refreshToken);
+        saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
         console.log(`✓ Token renewed, logged in as ${bring.name}`);
         break;
       }
@@ -201,7 +354,7 @@ async function main() {
           list.name.toLowerCase().includes(searchName.toLowerCase())
         );
         if (matches.length === 0) {
-          console.error(`No lists found matching "${searchName}"`);
+          console.error('No lists found matching that name.');
           process.exit(1);
         }
         console.log(JSON.stringify(matches, null, 2));
@@ -254,7 +407,7 @@ async function main() {
         );
 
         if (!match) {
-          console.error(`Item "${searchTerm}" not found in ${locale} catalog`);
+          console.error('Item not found in the catalog for that locale.');
           console.error('Try using the exact catalog name or use "add" for custom items');
           process.exit(1);
         }
@@ -388,7 +541,7 @@ async function main() {
       }
 
       default:
-        console.error(`Unknown command: ${command}`);
+        console.error('Unknown command. Run without arguments for usage.');
         process.exit(1);
     }
   } catch (e) {

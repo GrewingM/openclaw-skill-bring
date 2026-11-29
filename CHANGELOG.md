@@ -1,0 +1,46 @@
+# Changelog
+
+## 1.2.0 (2026-11-29)
+
+Security: the Bring password no longer goes on the command line or into chat.
+
+- **Breaking:** `configure` no longer takes the password as an argument. Usage is now
+  `configure [email] [--password-stdin]`. The password comes from the `BRING_PASSWORD` environment
+  variable, a hidden prompt in a terminal, or stdin with `--password-stdin`. Without any of these the
+  command exits with code 2 instead of waiting. The old `configure <email> <password>` form is
+  refused with a message that never repeats its arguments.
+- A password supplied through `BRING_PASSWORD` is used for login but not written to `config.json`
+  (`password` is stored as `null`). Passwords from the prompt or stdin are stored as before.
+- `BRING_EMAIL` / `BRING_PASSWORD`, when set, take precedence over the stored values. Existing config
+  files keep working unchanged.
+- SKILL.md: the agent must never ask for the password in chat; `BRING_EMAIL` and `BRING_PASSWORD`
+  (as a secret) are declared in `metadata.openclaw.config`, with `node` and `npm` under
+  `requires.bins`. Documents what is stored locally.
+- Offline tests with a stub `bring-shopping` module (`node --test tests/`).
+- A blank or whitespace-only password (environment, stdin or prompt) counts as missing. Leading and
+  trailing spaces in a real password are kept.
+- Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
+  paste keeps the pasted text and drops the markers. Backspace removes a whole character, also
+  for characters outside the Basic Multilingual Plane (such as emoji).
+- `--password-stdin` reads only the first line and does not wait for EOF, and it refuses a
+  terminal as stdin (that would echo the password); run without it for the hidden prompt.
+- `token.json` now records the account email (lowercased; nothing derived from the password). A
+  cached session is only reused for the same account: if `BRING_EMAIL` or the stored email differs,
+  or an older cache has no email, the CLI logs in again and overwrites the cache. After changing the
+  Bring password, run `renew`.
+- `--password-stdin` is accepted only as the exact argument; `--password-stdin=...` is refused
+  (exit 2) without repeating the value.
+- On normal commands, a blank or whitespace-only `BRING_EMAIL` or `BRING_PASSWORD` counts as unset
+  and the stored values are used.
+- Error messages are fixed text: they never repeat values, unknown option names, list names,
+  search terms or commands that were typed.
+- `configure`: a blank `BRING_EMAIL` counts as unset, and the email must be a valid address before
+  anything is saved. The config is only written after the test login succeeds, so a failed
+  login never replaces working stored credentials.
+- List commands check their values before logging in: list UUIDs must be UUIDs (also a stored
+  `defaultListUuid`), locales must look like `de-DE`, and item names and notes must be 1-100
+  characters without `&`, `=`, `%` or `+`, because `bring-shopping` sends them unencoded.
+
+## 1.1.1
+
+- Version published on ClawHub and covered by the security audit.
