@@ -60,7 +60,7 @@ $env:NODE_PATH = npm root -g
 node $env:USERPROFILE\.openclaw\workspace\skills\bring\scripts\bring-cli.js configure you@example.com
 ```
 
-Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/bring/token.json` (7-day expiry).
+Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/bring/token.json` (7-day expiry). The token cache records the account email (lowercased, nothing derived from the password) and is only reused for that account; when `BRING_EMAIL` or the stored email points to another account, the CLI logs in again and replaces the cache. **After changing the Bring password, run `renew`** so the cached session is replaced.
 
 **What is stored locally:** the email, and the password when it came from the prompt or stdin (in plain text in `config.json`), plus the Bring session tokens in `token.json`. A password supplied through `BRING_PASSWORD` is not written to disk; keep the variable set so the CLI can log in again when the token expires. When `BRING_PASSWORD` or `BRING_EMAIL` is set, it takes precedence over the stored value.
 
@@ -103,6 +103,6 @@ Run `remove <listUuid> "<exact-item-name>"`. Item names are case-sensitive — m
 
 - Item names are **case-sensitive** — copy exact names from `items` output.
 - `remove` moves to recent, doesn't delete.
-- Token cache expires after 7 days; run `renew` if commands start failing with auth errors.
+- Token cache expires after 7 days; run `renew` if commands start failing with auth errors, and after every password change.
 - `smartadd` needs the right locale to find catalog matches.
 - Lists use mixed languages (e.g. "Home in Florence" has Italian, German, English items). Detect per-list.

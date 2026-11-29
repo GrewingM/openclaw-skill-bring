@@ -25,6 +25,7 @@ function run(args, { env = {}, stdin = null } = {}) {
   delete childEnv.BRING_EMAIL;
   delete childEnv.BRING_PASSWORD;
   Object.assign(childEnv, env);
+  fs.rmSync(`${stubFile}.login`, { force: true }); // loginCalls covers this run only
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [CLI, ...args], { env: childEnv });
     let stdout = '';
@@ -33,9 +34,9 @@ function run(args, { env = {}, stdin = null } = {}) {
     p.stderr.on('data', d => { stderr += d; });
     p.stdin.end(stdin === null ? undefined : stdin);
     p.on('close', (code) => {
-      const logins = fs.existsSync(stubFile)
-        ? fs.readFileSync(stubFile, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
-      resolve({ code, stdout, stderr, logins });
+      const readLines = (f) => (fs.existsSync(f)
+        ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
+      resolve({ code, stdout, stderr, logins: readLines(stubFile), loginCalls: readLines(`${stubFile}.login`) });
     });
   });
 }
@@ -115,4 +116,70 @@ test('runtime without any password explains what to set', async () => {
   const r = await run(['lists']);
   assert.strictEqual(r.code, 1);
   assert.match(r.stderr, /BRING_PASSWORD/);
+});
+
+const tokenFile = () => path.join(home, '.openclaw', 'bring', 'token.json');
+function writeTokenCache(extra) {
+  fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
+  fs.writeFileSync(tokenFile(), JSON.stringify({
+    uuid: 'cached-uuid', bearerToken: 'cached-bearer', refreshToken: 'cached-refresh', savedAt: Date.now(), ...extra
+  }));
+}
+const readTokenCache = () => JSON.parse(fs.readFileSync(tokenFile(), 'utf8'));
+
+test('token cache is bound to the effective account email', async () => {
+  const env = { BRING_PASSWORD: 'pw-SENTINEL' };
+  // cache for another account: log in again and overwrite the cache
+  writeTokenCache({ email: 'a@example.com' });
+  let r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'b@example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, [{ mail: 'b@example.com' }]);
+  assert.strictEqual(readTokenCache().email, 'b@example.com');
+  assert.strictEqual(readTokenCache().bearerToken, 'bearer');
+  assert.ok(!fs.readFileSync(tokenFile(), 'utf8').includes('SENTINEL'), 'nothing password-derived in the cache');
+
+  // same account (email compared case-insensitively): the cache is reused
+  writeTokenCache({ email: 'b@example.com' });
+  r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'B@Example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, []);
+
+  // old cache without an email: log in again
+  writeTokenCache({});
+  r = await run(['lists'], { env: { ...env, BRING_EMAIL: 'b@example.com' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, [{ mail: 'b@example.com' }]);
+  assert.strictEqual(readTokenCache().email, 'b@example.com');
+});
+
+test('token cache email falls back to the stored config when BRING_EMAIL is unset', async () => {
+  let r = await run(['configure', 'Stored@example.com', '--password-stdin'], { stdin: 'pw\n' });
+  assert.strictEqual(r.code, 0, r.stderr);
+  writeTokenCache({ email: 'stored@example.com' });
+  r = await run(['lists']);
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.loginCalls, []);
+});
+
+test('--password-stdin=VALUE is refused (exact flag only) and the value is not echoed', async () => {
+  const r = await run(['configure', EMAIL, `--password-stdin=${SENTINEL}`], { stdin: 'pw\n' });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /--password-stdin takes no value/);
+  assertNotEchoed(r);
+  assert.ok(!fs.existsSync(configFile()));
+  assert.strictEqual(r.logins.length, 0);
+});
+
+test('blank BRING_EMAIL / BRING_PASSWORD at runtime count as unset', async () => {
+  // nothing stored: the usual not-configured error
+  let r = await run(['lists'], { env: { BRING_EMAIL: '  ', BRING_PASSWORD: ' \t ' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Not configured/);
+  assert.strictEqual(r.logins.length, 0);
+  // stored credentials: blank variables fall back to them
+  r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\n` });
+  assert.strictEqual(r.code, 0, r.stderr);
+  r = await run(['lists'], { env: { BRING_EMAIL: '  ', BRING_PASSWORD: '   ' } });
+  assert.strictEqual(r.code, 0, r.stderr);
+  assert.deepStrictEqual(r.logins.at(-1), { mail: EMAIL, password: SENTINEL });
 });

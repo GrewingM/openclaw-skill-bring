@@ -21,6 +21,14 @@ Security: the Bring password no longer goes on the command line or into chat.
   trailing spaces in a real password are kept.
 - Hidden prompt: arrow keys are ignored even when a key sequence arrives in pieces, and bracketed
   paste keeps the pasted text and drops the markers.
+- `token.json` now records the account email (lowercased; nothing derived from the password). A
+  cached session is only reused for the same account: if `BRING_EMAIL` or the stored email differs,
+  or an older cache has no email, the CLI logs in again and overwrites the cache. After changing the
+  Bring password, run `renew`.
+- `--password-stdin` is accepted only as the exact argument; `--password-stdin=...` is refused
+  (exit 2) without repeating the value.
+- On normal commands, a blank or whitespace-only `BRING_EMAIL` or `BRING_PASSWORD` counts as unset
+  and the stored values are used.
 
 ## 1.1.1
 

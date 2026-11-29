@@ -42,11 +42,16 @@ function saveConfig(config) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
 
-// Token caching to avoid re-login on every command
-function loadTokenCache() {
+const cacheEmail = (email) => String(email).trim().toLowerCase();
+
+// Token caching to avoid re-login on every command. The cache records which account it belongs
+// to (the email, lowercased; nothing derived from the password), so a cache from another account,
+// for example after BRING_EMAIL changes, or an older cache without an email is not reused.
+function loadTokenCache(email) {
   if (fs.existsSync(TOKEN_FILE)) {
     try {
       const cache = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'));
+      if (!cache.email || cache.email !== cacheEmail(email)) return null;
       // Tokens valid for ~30 days; treat as expired after 7 days for safety
       if (cache.savedAt && (Date.now() - cache.savedAt) < 7 * 24 * 60 * 60 * 1000) {
         return cache;
@@ -56,8 +61,9 @@ function loadTokenCache() {
   return null;
 }
 
-function saveTokenCache(uuid, bearerToken, refreshToken) {
+function saveTokenCache(email, uuid, bearerToken, refreshToken) {
   fs.writeFileSync(TOKEN_FILE, JSON.stringify({
+    email: cacheEmail(email),
     uuid,
     bearerToken,
     refreshToken,
@@ -78,10 +84,11 @@ function parseConfigureArgs(args) {
   const positional = [];
   for (const a of args) {
     if (!a.startsWith('--')) { positional.push(a); continue; }
+    if (a === '--password-stdin') { out.passwordStdin = true; continue; } // exact match only
     const name = a.split('=')[0]; // never print what follows "="
-    if (name === '--password-stdin') { out.passwordStdin = true; continue; }
     if (/pass/i.test(name)) {
-      throw new SecretInputError(`${name} is not supported. The password is never passed as an argument; `
+      const what = name === '--password-stdin' ? `${name} takes no value.` : `${name} is not supported.`;
+      throw new SecretInputError(`${what} The password is never passed as an argument; `
         + `set ${PASSWORD_ENV} or use --password-stdin.`);
     }
     throw new SecretInputError(`Unknown option ${name}.`);
@@ -215,9 +222,14 @@ async function main() {
     return;
   }
 
-  // All other commands require credentials: environment first, then the stored config.
-  const email = process.env[EMAIL_ENV] || config.email;
-  const password = process.env[PASSWORD_ENV] || config.password;
+  // All other commands require credentials: environment first, then the stored config. A blank
+  // or whitespace-only variable counts as unset, as it does during configure.
+  const fromEnv = (name) => {
+    const v = process.env[name];
+    return v !== undefined && v.trim() !== '' ? v : null;
+  };
+  const email = fromEnv(EMAIL_ENV) || config.email;
+  const password = fromEnv(PASSWORD_ENV) || config.password;
   if (!email || !password) {
     console.error(`Error: Not configured. Set ${EMAIL_ENV}/${PASSWORD_ENV}, or run configure yourself in a terminal: `
       + 'node bring-cli.js configure you@example.com');
@@ -227,7 +239,7 @@ async function main() {
   const bring = new BringApi({ mail: email, password });
   
   // Try cached token first
-  const tokenCache = loadTokenCache();
+  const tokenCache = loadTokenCache(email);
   if (tokenCache) {
     bring.uuid = tokenCache.uuid;
     bring.bearerToken = tokenCache.bearerToken;
@@ -241,7 +253,7 @@ async function main() {
   } else {
     try {
       await bring.login();
-      saveTokenCache(bring.uuid, bring.bearerToken, bring.refreshToken);
+      saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
     } catch (e) {
       console.error(`Login error: ${e.message}`);
       process.exit(1);
@@ -253,7 +265,7 @@ async function main() {
       case 'renew': {
         clearTokenCache();
         await bring.login();
-        saveTokenCache(bring.uuid, bring.bearerToken, bring.refreshToken);
+        saveTokenCache(email, bring.uuid, bring.bearerToken, bring.refreshToken);
         console.log(`✓ Token renewed, logged in as ${bring.name}`);
         break;
       }
