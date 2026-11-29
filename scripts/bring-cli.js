@@ -85,13 +85,14 @@ function parseConfigureArgs(args) {
   for (const a of args) {
     if (!a.startsWith('--')) { positional.push(a); continue; }
     if (a === '--password-stdin') { out.passwordStdin = true; continue; } // exact match only
-    const name = a.split('=')[0]; // never print what follows "="
+    // Messages are fixed text and name only options this CLI defines, never what was typed.
+    const name = a.split('=')[0];
     if (/pass/i.test(name)) {
-      const what = name === '--password-stdin' ? `${name} takes no value.` : `${name} is not supported.`;
+      const what = name === '--password-stdin' ? '--password-stdin takes no value.' : 'Password options are not supported.';
       throw new SecretInputError(`${what} The password is never passed as an argument; `
         + `set ${PASSWORD_ENV} or use --password-stdin.`);
     }
-    throw new SecretInputError(`Unknown option ${name}.`);
+    throw new SecretInputError('Unknown option. Usage: configure [email] [--password-stdin]');
   }
   if (positional.length > 1) {
     throw new SecretInputError('The password is no longer accepted as an argument. Usage: configure [email] '
@@ -108,15 +109,70 @@ function promptVisible(question) {
   });
 }
 
-// Email: argument > BRING_EMAIL > prompt (terminal only). The email is not a secret.
+// Strict shapes for values that are stored or used to build a request. bring-shopping 2.0.1 puts
+// list UUIDs and locales into URLs and item names into a form body without encoding them.
+const EMAIL_SHAPE = /^(?=.{3,254}$)[A-Za-z0-9.!#$'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LOCALE_SHAPE = /^[a-z]{2}-[A-Z]{2}$/;
+// Item names and notes: plain text, no control characters, and none of & = % + (they would change
+// the unencoded form body that bring-shopping sends).
+const ITEM_SHAPE = /^[^\u0000-\u001f\u007f&=%+]{1,100}$/;
+
+const isEmail = (v) => typeof v === 'string' && EMAIL_SHAPE.test(v);
+
+// Email: argument > BRING_EMAIL > prompt (terminal only). The email is not a secret. A blank
+// BRING_EMAIL counts as unset, as it does at runtime.
 async function resolveEmail(argEmail) {
-  if (argEmail) return argEmail;
-  if (process.env[EMAIL_ENV]) return process.env[EMAIL_ENV];
-  if (process.stdin.isTTY) {
-    const email = await promptVisible('Bring email: ');
-    if (email) return email;
+  let email = null;
+  if (argEmail) email = argEmail;
+  else if (process.env[EMAIL_ENV] && process.env[EMAIL_ENV].trim() !== '') email = process.env[EMAIL_ENV];
+  else if (process.stdin.isTTY) email = (await promptVisible('Bring email: ')) || null;
+  if (!email) {
+    throw new SecretInputError(`No Bring email. Pass it as the argument (configure you@example.com) or set ${EMAIL_ENV}.`);
   }
-  throw new SecretInputError(`No Bring email. Pass it as the argument (configure you@example.com) or set ${EMAIL_ENV}.`);
+  if (!isEmail(email)) throw new SecretInputError('That is not a valid email address.');
+  return email;
+}
+
+/**
+ * Check the positional values of a list command before any login or request. Only values that are
+ * present are checked; missing ones get the usage text later. Returns a fixed message or null.
+ */
+function checkCommandArgs(command, args, config) {
+  const uuid = (v) => v === undefined || UUID_SHAPE.test(v);
+  const locale = (v) => v === undefined || LOCALE_SHAPE.test(v);
+  const item = (v) => v === undefined || ITEM_SHAPE.test(v);
+  const note = (v) => v === undefined || v === '' || ITEM_SHAPE.test(v);
+  const UUID_MSG = 'Error: <listUuid> must be a list UUID (see: lists).';
+  const LOCALE_MSG = 'Error: <locale> must look like de-DE or en-US.';
+  const ITEM_MSG = 'Error: <item> and [note] must be 1-100 characters of plain text without & = % +.';
+  const [a0, a1, a2, a3] = args;
+  switch (command) {
+    case 'catalog': case 'translations':
+      return locale(a0) ? null : LOCALE_MSG;
+    case 'smartadd':
+      if (!uuid(a0)) return UUID_MSG;
+      if (!locale(a2)) return LOCALE_MSG;
+      return note(a3) ? null : ITEM_MSG;
+    case 'add':
+      if (!uuid(a0)) return UUID_MSG;
+      return item(a1) && note(a2) ? null : ITEM_MSG;
+    case 'remove':
+      if (!uuid(a0)) return UUID_MSG;
+      return item(a1) ? null : ITEM_MSG;
+    case 'items': case 'details':
+      if (!uuid(a0 ?? config.defaultListUuid ?? undefined)) {
+        return a0 === undefined ? 'Error: defaultListUuid in config.json is not a list UUID. Run setdefault again.' : UUID_MSG;
+      }
+      return null;
+    case 'setdefault': case 'detectlang': case 'getlang':
+      return uuid(a0) ? null : UUID_MSG;
+    case 'setlang':
+      if (!uuid(a0)) return UUID_MSG;
+      return locale(a1) ? null : LOCALE_MSG;
+    default:
+      return null;
+  }
 }
 
 // Detect list language from existing items
@@ -235,6 +291,16 @@ async function main() {
       + 'node bring-cli.js configure you@example.com');
     process.exit(1);
   }
+  if (!isEmail(email)) {
+    console.error(`Error: the Bring email (${EMAIL_ENV} or config.json) is not a valid email address.`);
+    process.exit(1);
+  }
+  // Values for list commands are checked before any login or request.
+  const argError = checkCommandArgs(command, args, config);
+  if (argError) {
+    console.error(argError);
+    process.exit(1);
+  }
 
   const bring = new BringApi({ mail: email, password });
   
@@ -287,7 +353,7 @@ async function main() {
           list.name.toLowerCase().includes(searchName.toLowerCase())
         );
         if (matches.length === 0) {
-          console.error(`No lists found matching "${searchName}"`);
+          console.error('No lists found matching that name.');
           process.exit(1);
         }
         console.log(JSON.stringify(matches, null, 2));
@@ -340,7 +406,7 @@ async function main() {
         );
 
         if (!match) {
-          console.error(`Item "${searchTerm}" not found in ${locale} catalog`);
+          console.error('Item not found in the catalog for that locale.');
           console.error('Try using the exact catalog name or use "add" for custom items');
           process.exit(1);
         }
@@ -474,7 +540,7 @@ async function main() {
       }
 
       default:
-        console.error(`Unknown command: ${command}`);
+        console.error('Unknown command. Run without arguments for usage.');
         process.exit(1);
     }
   } catch (e) {

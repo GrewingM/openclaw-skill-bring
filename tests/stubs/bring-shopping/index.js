@@ -22,6 +22,8 @@ class BringApi {
   }
 
   async loadLists() { return [{ listUuid: 'list-1', name: 'Groceries' }]; }
+
+  async saveItem() { return {}; }
 }
 
 module.exports = BringApi;

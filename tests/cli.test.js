@@ -59,7 +59,8 @@ test('legacy `configure <email> <password>` is refused, not echoed, nothing stor
 test('password-like flags are refused without echoing the value', async () => {
   const r = await run(['configure', EMAIL, `--password=${SENTINEL}`]);
   assert.strictEqual(r.code, 2);
-  assert.match(r.stderr, /--password is not supported/);
+  assert.match(r.stderr, /Password options are not supported/);
+  assert.ok(!r.stderr.includes('--password='), 'the typed flag is not repeated');
   assertNotEchoed(r);
 });
 
@@ -182,4 +183,78 @@ test('blank BRING_EMAIL / BRING_PASSWORD at runtime count as unset', async () =>
   r = await run(['lists'], { env: { BRING_EMAIL: '  ', BRING_PASSWORD: '   ' } });
   assert.strictEqual(r.code, 0, r.stderr);
   assert.deepStrictEqual(r.logins.at(-1), { mail: EMAIL, password: SENTINEL });
+});
+
+test('configure: a blank BRING_EMAIL counts as unset (no terminal: missing-email error)', async () => {
+  const r = await run(['configure', '--password-stdin'], { env: { BRING_EMAIL: '   ' }, stdin: 'pw\n' });
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /No Bring email/);
+  assert.ok(!fs.existsSync(configFile()), 'nothing stored');
+  assert.strictEqual(r.logins.length, 0);
+});
+
+test('configure: the email shape is checked before saving, with a fixed message', async () => {
+  const sentinel = 'SENTINELmailQ3';
+  for (const [args, env] of [
+    [['configure', `${sentinel}`, '--password-stdin'], {}],
+    [['configure', `a@b/${sentinel}`, '--password-stdin'], {}],
+    [['configure', '--password-stdin'], { BRING_EMAIL: `x ${sentinel}@example.com` }]
+  ]) {
+    const r = await run(args, { env, stdin: 'pw\n' });
+    assert.strictEqual(r.code, 2, args.join(' '));
+    assert.match(r.stderr, /That is not a valid email address\./);
+    assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+    assert.ok(!fs.existsSync(configFile()), 'nothing stored');
+    assert.strictEqual(r.logins.length, 0);
+  }
+});
+
+test('option and command errors never repeat what was typed', async () => {
+  const sentinel = 'SENTINELoptQ2';
+  let r = await run(['configure', EMAIL, `--bogus${sentinel}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /Unknown option\. Usage: configure/);
+  assert.ok(!r.stderr.includes(sentinel) && !r.stderr.includes('--bogus'));
+  r = await run(['configure', EMAIL, `--passw${sentinel}`]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.stderr, /Password options are not supported/);
+  assert.ok(!r.stderr.includes(sentinel));
+  r = await run([`cmd-${sentinel}`], { env: { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' } });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /Unknown command\. Run without arguments for usage\./);
+  assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+});
+
+test('list commands check UUID, locale and item shapes before logging in', async () => {
+  const sentinel = 'SENTINELlistQ1';
+  const uuid = '9b3ba561-02ad-4744-a737-c43a8f20ba5e';
+  const env = { BRING_EMAIL: EMAIL, BRING_PASSWORD: 'pw' };
+  for (const [args, msg] of [
+    [['items', `../${sentinel}`], /<listUuid> must be a list UUID/],
+    [['add', `${uuid}/../x`, 'Milk'], /<listUuid> must be a list UUID/],
+    [['add', uuid, `Milk&remove=${sentinel}`], /<item> and \[note\] must be/],
+    [['add', uuid, 'Milk', `note%26${sentinel}`], /<item> and \[note\] must be/],
+    [['remove', uuid, `a\n${sentinel}`], /<item> and \[note\] must be/],
+    [['catalog', `de-DE/${sentinel}`], /<locale> must look like/],
+    [['setlang', uuid, `xx${sentinel}`], /<locale> must look like/],
+    [['setdefault', sentinel], /<listUuid> must be a list UUID/],
+    [['findlist-nope-' + sentinel], /Unknown command/]
+  ]) {
+    const r = await run(args, { env });
+    assert.strictEqual(r.code, 1, args.join(' '));
+    assert.match(r.stderr, msg, args.join(' '));
+    assert.ok(!(r.stdout + r.stderr).includes(sentinel), args.join(' '));
+    if (!/Unknown command/.test(String(msg))) assert.strictEqual(r.loginCalls.length, 0, 'no login before the check');
+  }
+  assert.ok(!fs.existsSync(configFile()), 'setdefault/setlang stored nothing');
+  // a stored defaultListUuid with the wrong shape is refused too
+  fs.mkdirSync(path.dirname(configFile()), { recursive: true });
+  fs.writeFileSync(configFile(), JSON.stringify({ email: EMAIL, password: 'pw', defaultListUuid: `x/${sentinel}` }));
+  const r = await run(['items']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.stderr, /defaultListUuid in config\.json is not a list UUID/);
+  assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+  // valid values pass the check (the stub accepts them)
+  const ok = await run(['add', uuid, 'Milk', 'low fat'], { env });
+  assert.strictEqual(ok.code, 0, ok.stderr);
 });

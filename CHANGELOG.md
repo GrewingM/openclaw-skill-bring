@@ -29,6 +29,13 @@ Security: the Bring password no longer goes on the command line or into chat.
   (exit 2) without repeating the value.
 - On normal commands, a blank or whitespace-only `BRING_EMAIL` or `BRING_PASSWORD` counts as unset
   and the stored values are used.
+- Error messages are fixed text: they never repeat values, unknown option names, list names,
+  search terms or commands that were typed.
+- `configure`: a blank `BRING_EMAIL` counts as unset, and the email must be a valid address before
+  anything is saved.
+- List commands check their values before logging in: list UUIDs must be UUIDs (also a stored
+  `defaultListUuid`), locales must look like `de-DE`, and item names and notes must be 1-100
+  characters without `&`, `=`, `%` or `+`, because `bring-shopping` sends them unencoded.
 
 ## 1.1.1
 

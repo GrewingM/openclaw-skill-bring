@@ -83,6 +83,11 @@ Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/
 
 Supported locales: `en-US`, `it-IT`, `es-ES`, `de-DE`, `fr-FR`
 
+Values are checked before any request: `<listUuid>` must be a list UUID (from `lists`), `<locale>`
+must look like `de-DE`, and `<item>` / `[note]` must be 1-100 characters of plain text without
+`&`, `=`, `%` or `+` (the Bring library sends them unencoded; write "and" instead of "&").
+Error messages never repeat the value that was rejected.
+
 ## Workflow
 
 ### Adding items (prefer smartadd)
