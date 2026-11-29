@@ -21,7 +21,7 @@ test.afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 const configFile = () => path.join(home, '.openclaw', 'bring', 'config.json');
 const readConfig = () => JSON.parse(fs.readFileSync(configFile(), 'utf8'));
 
-function run(args, { env = {}, stdin = null } = {}) {
+function run(args, { env = {}, stdin = null, preload = null } = {}) {
   const stubFile = path.join(home, 'stub.jsonl');
   const childEnv = { ...process.env, HOME: home, USERPROFILE: home, NODE_PATH: STUBS, BRING_STUB_FILE: stubFile };
   delete childEnv.BRING_EMAIL;
@@ -29,7 +29,7 @@ function run(args, { env = {}, stdin = null } = {}) {
   Object.assign(childEnv, env);
   fs.rmSync(`${stubFile}.login`, { force: true }); // loginCalls covers this run only
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [CLI, ...args], { env: childEnv });
+    const p = spawn(process.execPath, [...(preload ? ['--require', preload] : []), CLI, ...args], { env: childEnv });
     let stdout = '';
     let stderr = '';
     p.stdout.on('data', d => { stdout += d; });
@@ -352,4 +352,39 @@ test('a config folder that cannot be created gets the fixed local-file message',
   assert.strictEqual(r.code, 1);
   assert.match(r.stderr, /could not read or write the local Bring files/);
   assert.ok(!r.stderr.includes(home), 'absolute path printed');
+});
+
+test('config.json and token.json are written owner-only (0600) in a 0700 folder, existing files tightened first', async () => {
+  const spyFile = path.join(home, 'fs-spy.jsonl');
+  const preload = path.join(__dirname, 'helpers-fs-spy.js');
+  const env = { FS_SPY_FILE: spyFile };
+  const calls = () => fs.readFileSync(spyFile, 'utf8').trim().split('\n').map(JSON.parse);
+
+  let r = await run(['configure', EMAIL, '--password-stdin'], { stdin: `${SENTINEL}\n`, env, preload });
+  assert.strictEqual(r.code, 0, r.stderr);
+  r = await run(['lists'], { env, preload }); // logs in and writes the session cache
+  assert.strictEqual(r.code, 0, r.stderr);
+  let c = calls();
+  assert.ok(c.some(x => x.op === 'mkdirSync' && x.name === 'bring' && x.mode === 0o700), 'folder created 0700');
+  for (const name of ['config.json', 'token.json']) {
+    const writes = c.filter(x => x.name === name && x.op === 'writeFileSync');
+    assert.ok(writes.length > 0, `${name} written`);
+    assert.ok(writes.every(x => x.mode === 0o600), `${name} created with mode 0600`);
+    const lastWrite = c.lastIndexOf(writes.at(-1));
+    assert.ok(c.slice(lastWrite + 1).some(x => x.name === name && x.op === 'chmodSync' && x.mode === 0o600),
+      `${name} chmod 0600 after writing`);
+  }
+
+  // an existing config.json with looser permissions is tightened before it is read or rewritten
+  fs.rmSync(spyFile);
+  fs.chmodSync(path.join(home, '.openclaw', 'bring', 'config.json'), 0o644);
+  r = await run(['setdefault', '9b3ba561-02ad-4744-a737-c43e7e5b93ec'], { env: { ...env, BRING_PASSWORD: 'pw' }, preload });
+  assert.strictEqual(r.code, 0, r.stderr);
+  c = calls();
+  const firstChmod = c.findIndex(x => x.name === 'config.json' && x.op === 'chmodSync' && x.mode === 0o600);
+  const firstWrite = c.findIndex(x => x.name === 'config.json' && x.op === 'writeFileSync');
+  assert.ok(firstChmod >= 0 && firstChmod < firstWrite, 'tightened before the rewrite');
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fs.statSync(path.join(home, '.openclaw', 'bring', 'config.json')).mode & 0o777, 0o600);
+  }
 });

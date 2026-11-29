@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 (2026-11-29)
+
+In response to the ClawHub security audit of 1.2.1.
+
+- `config.json` (which can hold the Bring password) and `token.json` (session tokens) are now
+  readable by the owner only: the folder is created with mode 0700 and the files with 0600. An
+  existing file with looser permissions, from an older version, is tightened before it is read or
+  rewritten. On Windows these modes don't apply; SKILL.md says so.
+- Tests: the modes are checked through a preloaded fs spy, so the test also runs on Windows.
+
 ## 1.2.1 (2026-11-29)
 
 In response to the ClawHub security audit of 1.2.0.

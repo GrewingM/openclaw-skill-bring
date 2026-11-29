@@ -74,7 +74,7 @@ node $env:USERPROFILE\.openclaw\workspace\skills\bring\scripts\bring-cli.js conf
 
 Config stored at `~/.openclaw/bring/config.json`. Tokens cached at `~/.openclaw/bring/token.json` (7-day expiry). The token cache records the account email (lowercased, nothing derived from the password) and is only reused for that account; when `BRING_EMAIL` or the stored email points to another account, the CLI logs in again and replaces the cache. **After changing the Bring password, run `renew`** so the cached session is replaced.
 
-**What is stored locally:** the email, and the password when it came from the prompt or stdin (in plain text in `config.json`), plus the Bring session tokens in `token.json`. A password supplied through `BRING_PASSWORD` is not written to disk; keep the variable set so the CLI can log in again when the token expires. When `BRING_PASSWORD` or `BRING_EMAIL` is set, it takes precedence over the stored value.
+**What is stored locally:** the email, and the password when it came from the prompt or stdin (in plain text in `config.json`), plus the Bring session tokens in `token.json`. Both files are readable by your user only: on Linux and macOS the folder is created with mode 0700 and the files with 0600, and files left with looser permissions by an older version are tightened before they are read or rewritten. On Windows file modes don't apply; the files get the permissions of your user profile folder. A password supplied through `BRING_PASSWORD` is not written to disk; keep the variable set so the CLI can log in again when the token expires. When `BRING_PASSWORD` or `BRING_EMAIL` is set, it takes precedence over the stored value.
 
 ## Commands
 
