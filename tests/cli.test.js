@@ -388,3 +388,32 @@ test('config.json and token.json are written owner-only (0600) in a 0700 folder,
     assert.strictEqual(fs.statSync(path.join(home, '.openclaw', 'bring', 'config.json')).mode & 0o777, 0o600);
   }
 });
+
+test('a read-only run repairs loose permissions on the folder and both files without rewriting them', async () => {
+  const spyFile = path.join(home, 'fs-spy.jsonl');
+  const preload = path.join(__dirname, 'helpers-fs-spy.js');
+  const env = { FS_SPY_FILE: spyFile, BRING_PASSWORD: 'pw' };
+  let r = await run(['configure', EMAIL, '--password-stdin'], { stdin: 'pw\n' });
+  assert.strictEqual(r.code, 0, r.stderr);
+  r = await run(['lists'], { env: { BRING_PASSWORD: 'pw' } }); // creates the session cache
+  assert.strictEqual(r.code, 0, r.stderr);
+  const dir = path.join(home, '.openclaw', 'bring');
+  fs.chmodSync(dir, 0o755);
+  fs.chmodSync(path.join(dir, 'config.json'), 0o644);
+  fs.chmodSync(path.join(dir, 'token.json'), 0o644);
+
+  r = await run(['lists'], { env, preload }); // cached session: nothing needs writing
+  assert.strictEqual(r.code, 0, r.stderr);
+  const calls = fs.readFileSync(spyFile, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepStrictEqual(calls.filter(c => c.op === 'writeFileSync'), [], 'no secret file rewritten');
+  assert.ok(calls.some(c => c.op === 'chmodSync' && c.name === 'bring' && c.mode === 0o700), 'folder repaired');
+  for (const name of ['config.json', 'token.json']) {
+    assert.ok(calls.some(c => c.op === 'chmodSync' && c.name === name && c.mode === 0o600), `${name} repaired`);
+  }
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fs.statSync(dir).mode & 0o777, 0o700);
+    for (const name of ['config.json', 'token.json']) {
+      assert.strictEqual(fs.statSync(path.join(dir, name)).mode & 0o777, 0o600);
+    }
+  }
+});
