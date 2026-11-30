@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.3 (2026-11-30)
+
+In response to the HIGH SkillSpector findings of 1.2.2.
+
+- The CLI is split into small modules under `scripts/lib/` (local files, input checks, email and
+  password sources, the Bring library wrapper, the command handlers, the usage text), so every
+  file can be inspected in full. `scripts/bring-cli.js` stays the entry point. No behaviour change:
+  same commands, arguments, output, exit codes, environment variables and local files.
+- `scripts/secret-input.js`: the header comment is reworded; no code change.
+- Tests: every file under `scripts/` must stay below 10 KB, and requiring a `scripts/lib/` module
+  must have no side effects.
+
 ## 1.2.2 (2026-11-29)
 
 In response to the ClawHub security audit of 1.2.1.

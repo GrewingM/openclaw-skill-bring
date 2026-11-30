@@ -1,6 +1,6 @@
 # Bring API Reference
 
-What `scripts/bring-cli.js` calls in the `bring-shopping` npm package
+What `scripts/bring-cli.js` (with its modules in `scripts/lib/`) calls in the `bring-shopping` npm package
 (https://github.com/foxriver76/node-bring-api, version 2.x) and what each call returns.
 
 ## Data the CLI accesses
