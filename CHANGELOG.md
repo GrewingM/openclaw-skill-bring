@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.4 (2026-11-30)
+
+In response to the HIGH findings (AE1, partial inspection) of the ClawHub SkillSpector scan of 1.2.3.
+
+- The entry point's three error messages moved to `scripts/lib/messages.js` (pure functions that
+  only build text), so `scripts/bring-cli.js` contains no template strings next to its command
+  dispatch, which the scanner could not prove were not command strings. Same wording (tested).
+- SKILL.md names only the file the agent runs (`scripts/bring-cli.js`) and says the helper modules
+  are in `scripts/lib/`, instead of listing every module.
+
 ## 1.2.3 (2026-11-30)
 
 In response to the HIGH SkillSpector findings of 1.2.2.
