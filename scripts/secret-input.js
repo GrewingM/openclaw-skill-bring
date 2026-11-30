@@ -5,8 +5,8 @@
  * Resolution order for a secret:
  *   1. environment variable
  *   2. stdin, only when the caller passed an explicit --*-stdin flag and stdin is not a terminal
- *      (a terminal would echo the secret); only the first line is read
- *   3. no-echo prompt, only when stdin is an interactive terminal
+ *      (a terminal would display the secret as it is typed); only the first line is read
+ *   3. hidden prompt (typed characters are not shown), only when stdin is an interactive terminal
  * Anything else fails fast with a SecretInputError, so a non-interactive caller (an agent)
  * never hangs waiting for input. Secrets are never read from argv, never echoed, never logged.
  */
