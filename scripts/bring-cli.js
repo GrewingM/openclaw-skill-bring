@@ -17,6 +17,7 @@
  *   list-commands.js      lists, items and catalog commands
  *   settings-commands.js  default list and list language commands
  *   usage.js              usage text
+ *   messages.js           the entry point's fixed error messages
  */
 
 const { BringApi, applyTokenCache } = require('./lib/bring-api');
@@ -25,6 +26,7 @@ const { isEmail, checkCommandArgs } = require('./lib/validate');
 const { EMAIL_ENV, PASSWORD_ENV, fromEnv } = require('./lib/account');
 const { runConfigure } = require('./lib/configure');
 const { printUsage } = require('./lib/usage');
+const messages = require('./lib/messages');
 const listCommands = require('./lib/list-commands');
 const settingsCommands = require('./lib/settings-commands');
 
@@ -95,12 +97,11 @@ async function main() {
   const email = fromEnv(EMAIL_ENV) || config.email;
   const password = fromEnv(PASSWORD_ENV) || config.password;
   if (!email || !password) {
-    console.error(`Error: Not configured. Set ${EMAIL_ENV}/${PASSWORD_ENV}, or run configure yourself in a terminal: `
-      + 'node bring-cli.js configure you@example.com');
+    console.error(messages.notConfigured(EMAIL_ENV, PASSWORD_ENV));
     process.exit(1);
   }
   if (!isEmail(email)) {
-    console.error(`Error: the Bring email (${EMAIL_ENV} or config.json) is not a valid email address.`);
+    console.error(messages.invalidEmail(EMAIL_ENV));
     process.exit(1);
   }
   // Values for list commands are checked before any login or request.
@@ -127,7 +128,7 @@ async function main() {
       process.exit(1);
     }
     // Fixed text: the library's message can repeat the item name, note or list UUID.
-    console.error(`Error: the Bring request for "${command}" failed (unknown list, network error, or the session expired: try renew).`);
+    console.error(messages.requestFailed(command));
     process.exit(1);
   }
 }

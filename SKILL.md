@@ -39,7 +39,7 @@ metadata:
 
 ## Invocation
 
-The CLI lives at `scripts/bring-cli.js`; it loads small modules from `scripts/lib/` (`storage.js`, `validate.js`, `account.js`, `bring-api.js`, `configure.js`, `list-commands.js`, `settings-commands.js`, `usage.js`) and `scripts/secret-input.js`. Always prefix with `NODE_PATH=$(npm root -g)`:
+The CLI lives at `scripts/bring-cli.js` (its helper modules are in `scripts/lib/`). Always prefix with `NODE_PATH=$(npm root -g)`:
 
 ```bash
 NODE_PATH=$(npm root -g) node ~/.openclaw/workspace/skills/bring/scripts/bring-cli.js <command> [args]
